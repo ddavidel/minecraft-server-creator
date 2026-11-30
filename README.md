@@ -19,6 +19,7 @@ MCSC is a user-friendly tool written in Python with a GUI that simplifies the pr
 - **Online players**: See how many players are online on each server card, and who they are on the server page. MCSC turns on the Minecraft Query protocol (`enable-query` and `query.port` in `server.properties`) at every start; turn off "Track online players" in the server settings to leave the file alone (only the player count is shown then).
 - **Stats history**: Online players, CPU and RAM are saved every minute while a server runs (for 30 days, in the app data folder) and shown as trend charts from the server page.
 - **Export and Import**: Export a server to a single `.zip` to move it to another PC, then import it there, or import an existing server folder made outside MCSC (it is copied, never moved).
+- **Update server version**: Move an existing server to a newer Minecraft version of the same type (Vanilla, Paper, Fabric, Forge) from the server settings or the dashboard context menu, keeping worlds, settings, players, plugins and mods. A backup is made first and the server is put back as it was if the update fails. Older versions (downgrade) can be chosen too, with a mandatory backup. Plugins and mods are not updated.
 
 ## Screenshots
 | Server console and resources | Config editor |

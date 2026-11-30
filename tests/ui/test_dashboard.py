@@ -99,11 +99,12 @@ def test_card_menu_has_edit_clone_delete(qtbot, make_server):
         card = page.cards["srv"]
         menu = card.build_menu()
         assert [a.text() for a in menu.actions()] == [
-            "Edit", "Clone", "Start when the app opens", "", "Delete"]
+            "Edit", "Clone", "Update version", "Start when the app opens", "", "Delete"]
         actions = menu_actions(menu)
         assert menu.danger_item(actions["Delete"]) is not None  # drawn in red
         assert menu.danger_item(actions["Edit"]) is None
         for text, signal in (("Edit", page.edit_server), ("Clone", page.clone_server),
+                             ("Update version", page.update_server_version),
                              ("Delete", page.delete_server)):
             assert actions[text].isEnabled()
             with qtbot.waitSignal(signal, timeout=1000) as blocker:
@@ -126,6 +127,8 @@ def test_card_menu_disables_clone_and_delete_when_not_stopped_or_busy(qtbot, mak
         assert not actions["Clone"].isEnabled() and not actions["Delete"].isEnabled()
         assert actions["Clone"].toolTip() == "Stop the server to clone it"
         assert actions["Delete"].toolTip() == "Stop the server to delete it"
+        assert not actions["Update version"].isEnabled()
+        assert actions["Update version"].toolTip() == "Stop the server to update it"
 
         server._state = ServerState.STOPPED  # pylint: disable=protected-access
         sm._operations[server.id] = "clone"  # pylint: disable=protected-access
@@ -187,7 +190,7 @@ def test_card_menu_delete_works_with_mouse_and_keyboard(qtbot, make_server):
 
         menu = card.show_menu()
         with qtbot.waitSignal(page.delete_server, timeout=1000):
-            for _ in range(4):
+            for _ in range(5):
                 qtbot.keyClick(menu, Qt.Key.Key_Down)
             qtbot.keyClick(menu, Qt.Key.Key_Return)
     finally:

@@ -284,3 +284,156 @@ def test_format_size():
     assert format_size(1536) == "1.5 KB"
     assert format_size(5 * 1024 ** 3) == "5.0 GB"
     assert format_size(3 * 1024 ** 4) == "3072.0 GB"
+
+
+# ----------------------------------------------------------- update version
+
+
+def open_update(qtbot, host, server, targets=("1.21.6", "1.21.5"), older=("1.20.4",),
+                calls=None):
+    from mcsc_gui.ui.dialogs.update_version import UpdateVersionDialog  # pylint: disable=import-outside-toplevel
+
+    def load(srv, include_older):
+        assert srv is server
+        if calls is not None:
+            calls.append(include_older)
+        if isinstance(targets, Exception):
+            raise targets
+        return [*targets, *older] if include_older else list(targets)
+
+    dialog = UpdateVersionDialog(host, server, load_targets=load)
+    dialog.open()
+    qtbot.waitUntil(lambda: not dialog.loading, timeout=2000)
+    return dialog
+
+
+def test_update_dialog_defaults(qtbot, host, bridge, make_server):
+    server = make_server()
+    calls = []
+    dialog = open_update(qtbot, host, server, calls=calls)
+    assert calls == [False]
+    assert dialog.versions == ["1.21.6", "1.21.5"]
+    assert dialog.version == "1.21.6"
+    assert dialog.backup.isChecked() and dialog.backup.isEnabled()
+    assert dialog.update_button.isEnabled()
+    assert dialog.latest_label.isHidden()
+    assert "Plugins are not updated" in dialog.warnings_label.text()  # Paper
+
+
+def test_update_dialog_already_latest(qtbot, host, bridge, make_server):
+    dialog = open_update(qtbot, host, make_server(), targets=())
+    assert dialog.versions == []
+    assert dialog.latest_label.isVisible()
+    assert not dialog.update_button.isEnabled()
+
+
+def test_update_dialog_catalog_unreachable(qtbot, host, bridge, make_server):
+    from mcsc import DownloadError  # pylint: disable=import-outside-toplevel
+
+    dialog = open_update(qtbot, host, make_server(), targets=DownloadError("offline"))
+    assert dialog.version_field.error == "Can't load the versions list"
+    assert not dialog.update_button.isEnabled()
+
+
+def test_update_dialog_submits(qtbot, host, bridge, make_server):
+    server = make_server()
+    dialog = open_update(qtbot, host, server)
+    dialog.version_combo.setCurrentIndex(1)
+    dialog.backup.setChecked(False)
+    calls = []
+
+    async def ok(srv, version, **kwargs):
+        calls.append((srv, version, kwargs["backup"]))
+
+    with mock.patch.object(sm, "upgrade_server", new=ok):
+        with qtbot.waitSignal(dialog.updated, timeout=2000) as blocker:
+            dialog.submit()
+    assert calls == [(server, "1.21.5", False)]
+    assert blocker.args == [server.id]
+    assert dialog.result is True
+
+
+def test_update_dialog_failure_keeps_it_open(qtbot, host, bridge, make_server):
+    dialog = open_update(qtbot, host, make_server())
+
+    async def failing(srv, version, **kwargs):
+        raise OSError("disk error")
+
+    with mock.patch.object(sm, "upgrade_server", new=failing):
+        dialog.submit()
+        qtbot.waitUntil(lambda: not dialog.busy, timeout=2000)
+    assert dialog.result is None
+    assert dialog.version == "1.21.6"
+    assert dialog.update_button.isEnabled() and dialog.version_combo.isEnabled()
+
+
+def test_update_dialog_downgrade_needs_backup_and_confirmation(qtbot, host, bridge,
+                                                                make_server):
+    server = make_server()
+    calls = []
+    dialog = open_update(qtbot, host, server, calls=calls)
+    dialog.backup.setChecked(False)
+    dialog.show_older.setChecked(True)
+    qtbot.waitUntil(lambda: not dialog.loading and len(dialog.versions) == 3, timeout=2000)
+    assert calls == [False, True]
+    dialog.version_combo.setCurrentIndex(2)
+    assert dialog.version == "1.20.4"
+    assert dialog.version_combo.currentText() == "1.20.4 (downgrade)"
+    assert dialog.backup.isChecked() and not dialog.backup.isEnabled()
+    assert "downgrade worlds" in dialog.warnings_label.text()
+
+    upgrades = []
+
+    async def ok(srv, version, **kwargs):
+        upgrades.append((version, kwargs["backup"]))
+
+    with mock.patch.object(sm, "upgrade_server", new=ok):
+        dialog.submit()  # first click: confirmation
+        assert dialog.confirming and dialog.confirm_label.isVisible()
+        assert dialog.update_button.text() == "Update anyway"
+        assert upgrades == []
+        with qtbot.waitSignal(dialog.updated, timeout=2000):
+            dialog.submit()
+    assert upgrades == [("1.20.4", True)]
+
+
+def test_update_dialog_selection_change_resets_confirmation(qtbot, host, bridge, make_server):
+    dialog = open_update(qtbot, host, make_server())
+    dialog.show_older.setChecked(True)
+    qtbot.waitUntil(lambda: not dialog.loading and len(dialog.versions) == 3, timeout=2000)
+    dialog.version_combo.setCurrentIndex(2)
+    dialog.submit()
+    assert dialog.confirming
+    dialog.version_combo.setCurrentIndex(0)
+    assert not dialog.confirming and dialog.update_button.text() == "Update"
+    assert dialog.backup.isEnabled()
+
+
+def test_update_dialog_forge_minecraft_change_asks_twice(qtbot, host, bridge, tmp_path):
+    from mcsc import ForgeServer, ServerConfig, ServerType  # pylint: disable=import-outside-toplevel
+
+    server = ForgeServer(ServerConfig("Modded", "1.20.1-47.3.0", ServerType.FORGE,
+                                      id="forge", path=tmp_path / "forge"))
+    dialog = open_update(qtbot, host, server, targets=("1.21.1-52.0.1", "1.20.1-47.4.0"))
+    assert "Mods are not updated" in dialog.warnings_label.text()
+
+    upgrades = []
+
+    async def ok(srv, version, **kwargs):
+        upgrades.append(version)
+
+    with mock.patch.object(sm, "upgrade_server", new=ok):
+        dialog.submit()
+        assert dialog.confirming
+        assert "1.20.1 → 1.21.1" in dialog.confirm_label.text()
+        with qtbot.waitSignal(dialog.updated, timeout=2000):
+            dialog.submit()
+        assert upgrades == ["1.21.1-52.0.1"]
+
+    # Same Minecraft version: no second confirmation
+    dialog = open_update(qtbot, host, server, targets=("1.21.1-52.0.1", "1.20.1-47.4.0"))
+    dialog.version_combo.setCurrentIndex(1)
+    with mock.patch.object(sm, "upgrade_server", new=ok):
+        with qtbot.waitSignal(dialog.updated, timeout=2000):
+            dialog.submit()
+    assert upgrades[-1] == "1.20.1-47.4.0"
