@@ -93,6 +93,7 @@ class ServerPage(QWidget):
     edit_file_requested = Signal(str, str)  # server_id, filename
     delete_requested = Signal(str)  # server_id
     clone_requested = Signal(str)  # server_id
+    update_version_requested = Signal(str)  # server_id
 
     def __init__(self, server: MinecraftServer, events: ServerEvents,
                  parent: QWidget | None = None) -> None:

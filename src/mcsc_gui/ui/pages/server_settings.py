@@ -1,5 +1,5 @@
-"""Server settings: name, RAM, automatic backups, auto start and player tracking; export,
-clone and delete."""
+"""Server settings: name, RAM, automatic backups, auto start and player tracking; version
+update, export, clone and delete."""
 
 from __future__ import annotations
 
@@ -63,13 +63,20 @@ class ServerSettingsPage(ServerPage):
 
         row = QHBoxLayout()
         row.setSpacing(s.md)
+        edits = []
         for caption, value in ((_("Server Type"), config.server_type.label),
                                (_("Server Version"), config.version)):
             edit = QLineEdit(value)
             edit.setReadOnly(True)
             edit.setEnabled(False)
             row.addWidget(Field(caption, edit), 1)
+            edits.append(edit)
+        self.version_edit = edits[1]
         general.layout_.addLayout(row)
+        self.update_version_button = button(_("Update version"), "upgrade", variant="ghost")
+        self.update_version_button.clicked.connect(
+            lambda: self.update_version_requested.emit(self.server.id))
+        general.layout_.addWidget(self.update_version_button, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.auto_backup = QComboBox()
         app_policy = _(sm.BACKUP_POLICY_LABELS[sm.app_backup_policy()])
@@ -166,6 +173,10 @@ class ServerSettingsPage(ServerPage):
         clone_reason = sm.clone_block_reason(self.server)
         self.clone_button.setEnabled(clone_reason is None)
         self.clone_button.setToolTip(clone_reason or "")
+        self.version_edit.setText(self.server.version)
+        update_reason = sm.upgrade_block_reason(self.server)
+        self.update_version_button.setEnabled(update_reason is None)
+        self.update_version_button.setToolTip(update_reason or "")
 
     def _update_tracking_note(self, *_args) -> None:
         # Compared with what the running server uses, also after saving

@@ -29,6 +29,7 @@ import os
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,8 @@ from mcsc import (
     VersionNotFoundError,
     detect_server_folder,
 )
+from mcsc.manager import VERSION_CHANGE_MARKER
+from mcsc.versions import minecraft_version, version_key
 
 from mcsc_gui.config import settings as mcssettings
 from mcsc_gui.core import players, stats_history
@@ -142,6 +145,9 @@ BACKUP_KIND_LABELS: dict[BackupKind, str] = {
     BackupKind.EXPORT: "Export",
 }
 
+# Operation name of a version update (the same as pymcsc's)
+CHANGE_VERSION_OPERATION = "change version"
+
 # What a busy server is doing (pymcsc operation names + the app's own)
 OPERATION_LABELS: dict[str, str] = {
     "backup": "Backing up…",
@@ -150,8 +156,8 @@ OPERATION_LABELS: dict[str, str] = {
     "delete": "Deleting…",
     "delete backup": "Deleting…",
     "clone": "Cloning…",
+    CHANGE_VERSION_OPERATION: "Updating version…",
 }
-
 
 
 class CloneNotSupportedError(InvalidServerFolderError):
@@ -417,7 +423,12 @@ def load_servers() -> list[MinecraftServer]:
 
 
 def cleanup_temporary_files() -> None:
-    """Remove leftovers of interrupted backups, restores and imports (call at startup). Never raises."""
+    """Remove leftovers of interrupted backups, restores, imports and version updates
+    (call at startup). Never raises.
+
+    pymcsc rolls back an interrupted version update (or completes it, if the
+    registry had already been saved with the new version).
+    """
     try:
         removed = manager.cleanup_temporary_files()
     except Exception:  # pylint: disable=broad-exception-caught
@@ -425,6 +436,9 @@ def cleanup_temporary_files() -> None:
         return
     if removed:
         logger.info(f"Removed {len(removed)} leftover temporary files")
+    for path in removed:
+        if path.name == VERSION_CHANGE_MARKER:
+            logger.warning(f"Recovered the interrupted version update of {path.parent}")
 
 
 def register_server(config: ServerConfig) -> MinecraftServer:
@@ -963,6 +977,150 @@ async def clone_server(source: MinecraftServer, name: str, ram_gb: int,
     _fire(_added_callbacks, server)
     await _send_event("server_clone", {**telemetry_details(server), "source_uuid": source.id})
     return server
+
+
+# ----------------------------------------------------------- version update
+
+
+# Server types whose mods are tied to the Minecraft version
+_MODDED_TYPES = (ServerType.FORGE, ServerType.FABRIC)
+
+
+@dataclass(frozen=True)
+class UpgradePlan:
+    """What updating ``server`` to ``target_version`` implies (see :func:`upgrade_plan`)."""
+
+    server: MinecraftServer
+    target_version: str
+    is_downgrade: bool
+    """The target is older than the current version (worlds can't be downgraded)."""
+    changes_minecraft_version: bool
+    """Modded server (Forge/Fabric) moving to another Minecraft version: mods must be replaced."""
+    backup_required: bool
+    """The before-update backup can't be skipped (downgrades, unknown current version)."""
+    warnings: list[str] = field(default_factory=list)
+    """Translated warnings to show before confirming."""
+
+
+def is_known_version(version: str) -> bool:
+    """True if ``version`` can be compared with others (legacy servers may have none)."""
+    return any(version_key(version or ""))
+
+
+def is_downgrade(server: MinecraftServer, version: str) -> bool:
+    """True if ``version`` is older than the server's (known) current version."""
+    current = server.version
+    return is_known_version(current) and version_key(version) < version_key(current)
+
+
+def is_upgrading(server: MinecraftServer) -> bool:
+    """True while the server's version is being updated."""
+    return server_operation(server) == CHANGE_VERSION_OPERATION
+
+
+def can_upgrade(server: MinecraftServer) -> bool:
+    """True when the server's version can be updated (stopped and idle)."""
+    return server.state is ServerState.STOPPED and not is_busy(server)
+
+
+def upgrade_block_reason(server: MinecraftServer) -> str | None:
+    """Why the version can't be updated now (translated), ``None`` if it can."""
+    if is_busy(server):
+        return activity_label(server)
+    if not can_upgrade(server):
+        return _("Stop the server to update it")
+    return None
+
+
+def upgrade_targets(server: MinecraftServer, include_older: bool = False) -> list[str]:
+    """Versions ``server`` can be updated to, newest first. Blocking.
+
+    Same server type, filtered by the stable/snapshot setting, without the current
+    version; only newer ones unless ``include_older``. If the current version is
+    unknown or can't be compared, every version is offered. Raises
+    :class:`~mcsc.MCSCError` if the version list can't be loaded.
+    """
+    versions = manager.catalog.versions(
+        server.config.server_type,
+        stable_only=mcssettings.JAR_VERSIONS_FILTER == "stable",
+    )
+    current = server.version
+    versions = [v for v in versions if v != current]
+    if include_older or not is_known_version(current):
+        return versions
+    key = version_key(current)
+    return [v for v in versions if version_key(v) > key]
+
+
+def upgrade_plan(server: MinecraftServer, version: str) -> UpgradePlan:
+    """Downgrade/compatibility checks and warnings for updating ``server`` to ``version``."""
+    current = server.version
+    server_type = server.config.server_type
+    known = is_known_version(current)
+    downgrade = is_downgrade(server, version)
+    changes_mc = server_type in _MODDED_TYPES and (
+        not known or minecraft_version(version) != minecraft_version(current))
+    warnings: list[str] = []
+    if downgrade:
+        warnings.append(_("Minecraft can't downgrade worlds: the world may get corrupted. "
+                          "A backup is required."))
+    if not known:
+        warnings.append(_("The current version of this server is unknown: a backup is "
+                          "required."))
+    if server_type is ServerType.PAPER:
+        warnings.append(_("Plugins are not updated: check that they support the new "
+                          "version."))
+    elif server_type in _MODDED_TYPES:
+        warnings.append(_("Mods are not updated and may not be compatible with the new "
+                          "version."))
+    if changes_mc:
+        warnings.append(_("The Minecraft version changes: the mods will almost certainly "
+                          "need to be replaced."))
+    return UpgradePlan(
+        server=server,
+        target_version=version,
+        is_downgrade=downgrade,
+        changes_minecraft_version=changes_mc,
+        backup_required=downgrade or not known,
+        warnings=warnings,
+    )
+
+
+async def upgrade_server(server: MinecraftServer, version: str, *, backup: bool = True,
+                         progress: Callable[[int, int], Any] | None = None) -> Backup | None:
+    """Move a stopped server to another version of its type; returns the backup made first.
+
+    pymcsc backs up (``before_upgrade``), installs the new files and saves the
+    registry; on failure the server is left as it was. The server is busy
+    ("change version") for the whole update, so it can't be started meanwhile.
+    ``progress`` reports the backup.
+    """
+    version = (version or "").strip()
+    if not version:
+        raise ValueError(_("Server version can't be empty"))
+    plan = upgrade_plan(server, version)
+    if plan.backup_required and not backup:
+        raise ValueError(_("A backup is required for this update"))
+    from_version = server.version
+    logger.info(f"Updating server {server.id} from {from_version} to {version}...")
+    try:
+        with _operation(server, CHANGE_VERSION_OPERATION):
+            safety = await manager.change_version_async(server, version, backup=backup,
+                                                        progress=progress)
+    finally:
+        # Also on failure: the backup may exist and the version may have been restored
+        _fire(_updated_callbacks, server)
+        if backup:
+            _fire(_backups_callbacks, server)
+    logger.info(f"Updated server {server.id} from {from_version} to {version}")
+    await _send_event("server_update", {
+        **telemetry_details(server),
+        "from_version": from_version,
+        "to_version": version,
+        "downgrade": plan.is_downgrade,
+        "backup": backup,
+    })
+    return safety
 
 
 def connection_address(server: MinecraftServer) -> str:

@@ -2,6 +2,28 @@
   "schema": 1,
   "releases": [
     {
+      "version": "3.3.0",
+      "date": "2026-11-29",
+      "title": {
+        "en": "Update your servers",
+        "it": "Aggiorna i tuoi server"
+      },
+      "highlights": {
+        "en": [
+          "Update a server to a newer Minecraft version without creating it again: worlds, settings, players, plugins and mods are kept. Find \"Update version\" in the server settings or in the dashboard context menu",
+          "A backup is made before updating, and if something goes wrong the server is put back exactly as it was",
+          "Works with Vanilla, Paper, Fabric and Forge servers. You're warned when plugins or mods may need to be updated too",
+          "Need to go back? Choose \"Show older versions\" to move to a previous version, with a backup always made first"
+        ],
+        "it": [
+          "Aggiorna un server a una versione più recente di Minecraft senza ricrearlo: mondi, impostazioni, giocatori, plugin e mod vengono mantenuti. Trovi \"Aggiorna versione\" nelle impostazioni del server o nel menu contestuale della dashboard",
+          "Prima dell'aggiornamento viene fatto un backup e, se qualcosa va storto, il server torna esattamente com'era",
+          "Funziona con server Vanilla, Paper, Fabric e Forge. Vieni avvisato quando anche plugin o mod potrebbero dover essere aggiornati",
+          "Vuoi tornare indietro? Scegli \"Mostra versioni precedenti\" per passare a una versione precedente, sempre con un backup prima"
+        ]
+      }
+    },
+    {
       "version": "3.2.2",
       "highlights": {
         "en": [
