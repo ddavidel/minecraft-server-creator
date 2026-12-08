@@ -365,8 +365,18 @@ class MainWindow(QMainWindow):
         if self._shutting_down:
             return
         dialog = CreateServerDialog(self)
-        dialog.created.connect(self.navigator.to_dashboard)
+        dialog.created.connect(lambda server_id: self._on_server_created(server_id,
+                                                                         dialog.start_now))
         self.open_dialog(dialog)
+
+    def _on_server_created(self, server_id: str, start: bool) -> None:
+        """Back to the dashboard, or start the new server and follow its install in the console."""
+        server = sm.find_server(server_id) if start else None
+        if server is None:
+            self.navigator.to_dashboard()
+            return
+        self.navigator.to_section(server_id, CONSOLE)
+        run_task(sm.start_server(server))
 
     def open_import_dialog(self) -> None:
         if self._shutting_down:

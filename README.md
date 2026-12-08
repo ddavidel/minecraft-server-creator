@@ -8,6 +8,7 @@ MCSC is a user-friendly tool written in Python with a GUI that simplifies the pr
 ## Features
 - **Create Multiple Servers**: Set up and manage multiple Minecraft servers from within the app.
 - **Start/Stop Servers**: Easily start and stop your Minecraft servers directly from the GUI.
+- **Automatic Java**: No need to install Java. Creating a server is instant: on its first start MCSC downloads the server files and the Java that Minecraft version needs (Eclipse Temurin, shared by all servers, in the app data folder under `java/`), with the progress in the console. Existing servers keep their Java as long as it works; if it's missing or too old they are moved to the automatic Java. Each server's Java (automatic, system or a custom path) can be changed in its settings.
 - **Console Interaction**: Read the console output in real-time and send commands to the Minecraft server console.
 - **Edit server.properties**: Customize your Minecraft server settings by editing the `server.properties` file with a built-in editor.
 - **User-Friendly GUI**: A simple and intuitive interface designed for both beginners and experienced users.
@@ -35,10 +36,11 @@ MCSC is a user-friendly tool written in Python with a GUI that simplifies the pr
 Download `mcsc-setup-<version>.exe` from the [latest release](https://github.com/ddavidel/minecraft-server-creator/releases/latest)
 and run it. It installs MCSC with its own private Python, adds it to the Start menu and keeps
 it up to date from the app. No admin rights are needed. Uninstall it from *Settings > Apps*:
-your servers and settings are kept. Java is still required to run Minecraft servers.
+your servers and settings are kept. Java doesn't need to be installed: MCSC downloads
+the right Java for each Minecraft version by itself (Eclipse Temurin).
 
 ### From PyPI
-MCSC requires Python 3.12+ and Java.
+MCSC requires Python 3.12+. Java is downloaded automatically when a server first starts.
 
 Install it from PyPI and run it:
 ```bash

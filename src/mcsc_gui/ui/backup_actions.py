@@ -22,6 +22,8 @@ def backup_block_reason(server: MinecraftServer) -> str | None:
     """Why backup/restore/export are disabled now (``None`` if they're possible)."""
     if sm.is_busy(server):
         return sm.activity_label(server)
+    if not server.is_active and not server.installed:
+        return _(sm.NOT_INSTALLED_REASON)
     if not sm.can_backup(server):
         return _("Stop the server to back it up or restore a backup")
     return None

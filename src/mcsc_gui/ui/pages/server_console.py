@@ -29,11 +29,15 @@ class ServerConsolePage(ServerPage):
 
     def refresh(self) -> None:
         super().refresh()
-        self.console.set_input_enabled(self.server.is_active)
+        # No process to send commands to while installing
+        self.console.set_input_enabled(self.server.state in (ServerState.STARTING,
+                                                             ServerState.RUNNING,
+                                                             ServerState.STOPPING))
 
     def on_state_changed(self, old: str, new: str) -> None:
-        if new == ServerState.STARTING:
-            self.console.set_lines([])  # pymcsc clears its buffer on start
+        # pymcsc clears its buffer on start (before installing, if needed)
+        if sm.is_new_run(self.server, old, new):
+            self.console.set_lines([])
 
     def on_output(self, lines: list) -> None:
         self.console.append_lines(lines)

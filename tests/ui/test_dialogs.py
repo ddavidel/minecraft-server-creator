@@ -94,6 +94,23 @@ def test_create_success_closes_and_failure_keeps_data(qtbot, host, bridge, make_
     assert dialog.result is True
 
 
+def test_create_can_start_the_server_now(qtbot, host, bridge, make_server):
+    dialog = open_create(qtbot, host)
+    assert dialog.start_now_check.isChecked()  # on by default
+    dialog.eula.setChecked(True)
+    dialog.name.widget.setText("Survival")
+    dialog.start_now_check.setChecked(False)
+    created = make_server("created")
+
+    async def ok(**kwargs):
+        return created
+
+    with mock.patch.object(sm, "create_server", new=ok):
+        with qtbot.waitSignal(dialog.created, timeout=2000):
+            dialog.submit()
+    assert dialog.start_now is False
+
+
 def test_version_must_come_from_the_list(qtbot, host, bridge):
     dialog = open_create(qtbot, host)
     dialog.eula.setChecked(True)
