@@ -62,3 +62,18 @@ def make_server(tmp_path: Path):
         return PaperServer(ServerConfig(name, "1.21.4", ServerType.PAPER, ram_gb=2,
                                         id=server_id, path=path))
     return make
+
+
+@pytest.fixture(autouse=True)
+def _no_java_probe():
+    """Pages never run Java nor read the Mojang manifest: a fixed Java status."""
+    from unittest import mock  # pylint: disable=import-outside-toplevel
+
+    from mcsc_gui.core import server_manager as sm  # pylint: disable=import-outside-toplevel
+
+    def status(server):
+        java_path = server.config.java_path
+        return sm.JavaStatus(sm.java_mode(java_path), java_path, 21, None)
+
+    with mock.patch.object(sm, "java_status", side_effect=status) as patched:
+        yield patched

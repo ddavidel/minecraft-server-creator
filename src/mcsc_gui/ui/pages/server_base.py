@@ -70,6 +70,7 @@ class ServerHeader(QWidget):
         config = server.config
         self.name_label.setText(config.name)
         self.badge.set_state(server.state)
+        self.badge.set_installed(server.installed)
         self.badge.set_activity(sm.activity_label(server))
         self.start_button.setEnabled(sm.can_start(server))
         self.stop_button.setEnabled(sm.can_stop(server))

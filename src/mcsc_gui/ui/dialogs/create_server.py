@@ -1,4 +1,9 @@
-"""New server dialog (US3)."""
+"""New server dialog (US3).
+
+Creating is instant: the server files (and Java, if needed) are downloaded by
+pymcsc on the first start, with the progress in the console. With "Start now"
+(on by default) the app starts the server and opens its console right away.
+"""
 
 from __future__ import annotations
 
@@ -23,7 +28,7 @@ EULA_URL = "https://aka.ms/MinecraftEULA"
 
 
 class CreateServerDialog(OverlayDialog):
-    created = Signal(str)  # server_id
+    created = Signal(str)  # server_id; read start_now to know whether to start it
 
     def __init__(self, parent: QWidget,
                  load_versions: Callable[[int], list[str]] = sm.get_versions) -> None:
@@ -31,6 +36,7 @@ class CreateServerDialog(OverlayDialog):
         self._load_versions = load_versions
         self._versions_request = 0
         self._loading = False
+        self._start_now = True
         s = TOKENS.spacing
 
         self.name = name_field()
@@ -85,13 +91,18 @@ class CreateServerDialog(OverlayDialog):
         row.addWidget(self.version_field, 1)
         self.body.addLayout(row)
 
+        self.body.addWidget(separator())
+        self.start_now_check = QCheckBox(_("Start the server now"))
+        self.start_now_check.setChecked(True)
+        self.body.addWidget(self.start_now_check)
+
         self.cancel_button = self.add_button(button(_("Cancel"), "close"))
         self.create_button = self.add_button(button(_("Create"), "add", variant="primary"))
         self.cancel_button.clicked.connect(self.reject)
         self.create_button.clicked.connect(self.submit)
         self.create_button.setDefault(True)
         self._form_widgets = [self.name.widget, self.eula, self.ram, self.type_combo,
-                              self.version_combo, self.cancel_button]
+                              self.version_combo, self.start_now_check, self.cancel_button]
 
         self.type_combo.currentIndexChanged.connect(self.reload_versions)
         self._update_create_enabled()
@@ -114,6 +125,11 @@ class CreateServerDialog(OverlayDialog):
     @property
     def loading(self) -> bool:
         return self._loading
+
+    @property
+    def start_now(self) -> bool:
+        """Start the created server right away (as chosen when it was submitted)."""
+        return self._start_now
 
     def reload_versions(self) -> None:
         """Reload the version list for the selected type (the chosen version resets)."""
@@ -169,6 +185,7 @@ class CreateServerDialog(OverlayDialog):
         if self.busy or not self.eula.isChecked() or not self.validate():
             return
         name = self.name.widget.text().strip()
+        self._start_now = self.start_now_check.isChecked()
         self.set_busy(True)
         for widget in self._form_widgets:
             widget.setEnabled(False)

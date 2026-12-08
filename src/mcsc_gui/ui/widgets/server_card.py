@@ -95,6 +95,7 @@ class ServerCard(Card):
             f"{config.server_type.label} · {config.version} · {config.ram_gb} GB RAM"
         )
         self.badge.set_state(self.server.state)
+        self.badge.set_installed(self.server.installed)
         self.badge.set_activity(sm.activity_label(self.server))
         self.auto_start_icon.setVisible(sm.server_auto_start(self.server))
         self.start_button.setEnabled(sm.can_start(self.server))

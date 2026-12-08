@@ -251,7 +251,7 @@ class ServerOverviewPage(ServerPage):
     # ----------------------------------------------------------------- hooks
 
     def on_state_changed(self, old: str, new: str) -> None:
-        if new == ServerState.STARTING:
+        if sm.is_new_run(self.server, old, new):
             self.logs.set_lines([])  # pymcsc clears its buffer on start
             self._history.reset(self.server.id)
         elif new == ServerState.STOPPED:

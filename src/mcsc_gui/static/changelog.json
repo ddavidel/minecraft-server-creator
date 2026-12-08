@@ -13,13 +13,19 @@
           "Update a server to a newer Minecraft version without creating it again: worlds, settings, players, plugins and mods are kept. Find \"Update version\" in the server settings or in the dashboard context menu",
           "A backup is made before updating, and if something goes wrong the server is put back exactly as it was",
           "Works with Vanilla, Paper, Fabric and Forge servers. You're warned when plugins or mods may need to be updated too",
-          "Need to go back? Choose \"Show older versions\" to move to a previous version, with a backup always made first"
+          "Need to go back? Choose \"Show older versions\" to move to a previous version, with a backup always made first",
+          "No need to install Java anymore: MCSC downloads the right Java for each Minecraft version by itself (Eclipse Temurin)",
+          "Creating a server is now instant: the files are downloaded on the first start, and you can follow the download in the console",
+          "Servers whose Java is missing or too old are moved to the automatic Java when they start. Choose the Java of each server in its settings"
         ],
         "it": [
           "Aggiorna un server a una versione più recente di Minecraft senza ricrearlo: mondi, impostazioni, giocatori, plugin e mod vengono mantenuti. Trovi \"Aggiorna versione\" nelle impostazioni del server o nel menu contestuale della dashboard",
           "Prima dell'aggiornamento viene fatto un backup e, se qualcosa va storto, il server torna esattamente com'era",
           "Funziona con server Vanilla, Paper, Fabric e Forge. Vieni avvisato quando anche plugin o mod potrebbero dover essere aggiornati",
-          "Vuoi tornare indietro? Scegli \"Mostra versioni precedenti\" per passare a una versione precedente, sempre con un backup prima"
+          "Vuoi tornare indietro? Scegli \"Mostra versioni precedenti\" per passare a una versione precedente, sempre con un backup prima",
+          "Non serve più installare Java: MCSC scarica da solo il Java giusto per ogni versione di Minecraft (Eclipse Temurin)",
+          "La creazione di un server ora è immediata: i file vengono scaricati al primo avvio e puoi seguire il download nel terminale",
+          "I server con un Java mancante o troppo vecchio passano al Java automatico all'avvio. Scegli il Java di ogni server nelle sue impostazioni"
         ]
       }
     },

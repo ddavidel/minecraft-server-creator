@@ -1,4 +1,4 @@
-"""Server state tag: square LED + label, blinking while starting/stopping (FR-025)."""
+"""Server state tag: square LED + label, blinking while installing/starting/stopping (FR-025)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from mcsc import ServerState
 
-from mcsc_gui.core.server_manager import status_label
+from mcsc_gui.core.server_manager import NOT_INSTALLED_LABEL, status_label
+from mcsc_gui.core.translations import translate as _
 from mcsc_gui.ui.theme.tokens import TOKENS
 
 _DOT = 8
@@ -20,6 +21,7 @@ def state_color(state: ServerState) -> str:
     p = TOKENS.palette
     return {
         ServerState.STOPPED: p.text_muted,
+        ServerState.INSTALLING: p.info,
         ServerState.STARTING: p.warning,
         ServerState.RUNNING: p.accent,
         ServerState.STOPPING: p.warning,
@@ -27,13 +29,17 @@ def state_color(state: ServerState) -> str:
 
 
 class StatusBadge(QWidget):
-    """Shows a :class:`~mcsc.ServerState`, or the running operation ("Backing up…")."""
+    """Shows a :class:`~mcsc.ServerState`, or the running operation ("Backing up…").
+
+    A stopped server that was never started shows "Not installed" (:meth:`set_installed`).
+    """
 
     def __init__(self, state: ServerState = ServerState.STOPPED,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._state = ServerState(state)
         self._activity: str | None = None
+        self._installed = True
         self._pulse = 1.0
         self._anim = QVariantAnimation(self)
         self._anim.setStartValue(1.0)
@@ -55,12 +61,33 @@ class StatusBadge(QWidget):
         return self._activity
 
     @property
+    def installed(self) -> bool:
+        return self._installed
+
+    @property
+    def not_installed(self) -> bool:
+        """Showing "Not installed" (stopped server never started)."""
+        return self._state is ServerState.STOPPED and not self._installed
+
+    @property
     def text(self) -> str:
-        return self._activity or status_label(self._state)
+        if self._activity:
+            return self._activity
+        if self.not_installed:
+            return _(NOT_INSTALLED_LABEL)
+        return status_label(self._state)
 
     def _busy(self) -> bool:
-        return self._activity is not None or self._state in (ServerState.STARTING,
+        return self._activity is not None or self._state in (ServerState.INSTALLING,
+                                                              ServerState.STARTING,
                                                               ServerState.STOPPING)
+
+    def set_installed(self, installed: bool) -> None:
+        """Whether the server files are in place (``False``: "Not installed" while stopped)."""
+        if installed == self._installed:
+            return
+        self._installed = installed
+        self.set_state(self._state)
 
     def set_activity(self, activity: str | None) -> None:
         """Show an operation (backup, restore...) instead of the state; ``None`` clears it."""
@@ -106,7 +133,12 @@ class StatusBadge(QWidget):
     def paintEvent(self, _event) -> None:  # noqa: N802 - Qt API
         # Square "block" tag: tinted fill, 2 px outline, pixel-font uppercase label.
         painter = QPainter(self)
-        color = QColor(TOKENS.palette.warning if self._activity else state_color(self._state))
+        if self._activity:
+            color = QColor(TOKENS.palette.warning)
+        elif self.not_installed:
+            color = QColor(TOKENS.palette.info)
+        else:
+            color = QColor(state_color(self._state))
         border_width = TOKENS.borders.width
         rect = QRectF(self.rect())
 
@@ -115,7 +147,7 @@ class StatusBadge(QWidget):
         painter.fillRect(rect, background)
 
         outline = QColor(color)
-        if self._state is ServerState.STOPPED and not self._activity:
+        if self._state is ServerState.STOPPED and not self._activity and self._installed:
             outline = QColor(TOKENS.palette.border_strong)
         painter.setPen(QPen(outline, border_width, Qt.PenStyle.SolidLine,
                             Qt.PenCapStyle.SquareCap, Qt.PenJoinStyle.MiterJoin))
@@ -130,7 +162,7 @@ class StatusBadge(QWidget):
         painter.fillRect(QRectF(_PAD_X, cy - _DOT / 2, _DOT, _DOT), led)
 
         painter.setFont(self._tag_font())
-        text_color = TOKENS.palette.warning_text if self._busy() else color.name()
+        text_color = TOKENS.palette.warning_text if self._busy()             and self._state is not ServerState.INSTALLING else color.name()
         painter.setPen(QColor(text_color))
         text_rect = QRectF(_PAD_X + _DOT + _GAP, 0, rect.width(), rect.height())
         painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
