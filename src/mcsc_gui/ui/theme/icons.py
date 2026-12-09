@@ -58,6 +58,7 @@ ICON_MAP: dict[str, str] = {
     "players": "account-multiple-outline",
     "player": "account-outline",
     "trend": "chart-line",
+    "upgrade": "arrow-up-bold-circle-outline",
 }
 
 ICON_SIZE = QSize(18, 18)

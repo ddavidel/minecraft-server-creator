@@ -1,15 +1,17 @@
-"""Server settings: name, RAM, automatic backups, auto start and player tracking; export,
-clone and delete."""
+"""Server settings: name, RAM, automatic backups, auto start and player tracking; Java;
+version update, export, clone and delete."""
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLineEdit, \
-    QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, \
+    QLineEdit, QVBoxLayout, QWidget
 
-from mcsc import MinecraftServer, suggested_ram_gb, total_ram_gb
+from mcsc import JAVA_AUTO, IncompatibleJavaError, MinecraftServer, suggested_ram_gb, \
+    total_ram_gb
 
 from mcsc_gui.core import players
 from mcsc_gui.core import server_manager as sm
@@ -22,10 +24,21 @@ from mcsc_gui.ui.server_events import ServerEvents
 from mcsc_gui.ui.tasks import run_blocking
 from mcsc_gui.ui.theme.tokens import TOKENS
 from mcsc_gui.ui.widgets.card import Card
-from mcsc_gui.ui.widgets.common import button, label, separator
+from mcsc_gui.ui.widgets.common import button, icon_button, label, separator
 from mcsc_gui.ui.widgets.ram_slider import RamSlider
 
 ExportPicker = Callable[[QWidget, MinecraftServer], str | None]
+JavaPicker = Callable[[QWidget, str], str | None]
+
+
+def pick_java_executable(parent: QWidget, current: str) -> str | None:
+    """Native open dialog for a ``java`` executable."""
+    pattern = "java.exe" if sys.platform == "win32" else "java"
+    path, _filter = QFileDialog.getOpenFileName(
+        parent, _("Choose the Java executable"), current,
+        _("Java executable") + f" ({pattern})",
+    )
+    return path or None
 
 
 class ServerSettingsPage(ServerPage):
@@ -33,9 +46,13 @@ class ServerSettingsPage(ServerPage):
 
     def __init__(self, server: MinecraftServer, events: ServerEvents,
                  parent: QWidget | None = None, *,
-                 choose_export_path: ExportPicker = backup_actions.pick_export_path) -> None:
+                 choose_export_path: ExportPicker = backup_actions.pick_export_path,
+                 choose_java_path: JavaPicker = pick_java_executable) -> None:
         super().__init__(server, events, parent)
         self._choose_export_path = choose_export_path
+        self._choose_java_path = choose_java_path
+        self._java_key: tuple | None = None  # what the Java status was loaded for
+        self._java_request = 0
         config = server.config
         s = TOKENS.spacing
 
@@ -63,13 +80,20 @@ class ServerSettingsPage(ServerPage):
 
         row = QHBoxLayout()
         row.setSpacing(s.md)
+        edits = []
         for caption, value in ((_("Server Type"), config.server_type.label),
                                (_("Server Version"), config.version)):
             edit = QLineEdit(value)
             edit.setReadOnly(True)
             edit.setEnabled(False)
             row.addWidget(Field(caption, edit), 1)
+            edits.append(edit)
+        self.version_edit = edits[1]
         general.layout_.addLayout(row)
+        self.update_version_button = button(_("Update version"), "upgrade", variant="ghost")
+        self.update_version_button.clicked.connect(
+            lambda: self.update_version_requested.emit(self.server.id))
+        general.layout_.addWidget(self.update_version_button, 0, Qt.AlignmentFlag.AlignLeft)
 
         self.auto_backup = QComboBox()
         app_policy = _(sm.BACKUP_POLICY_LABELS[sm.app_backup_policy()])
@@ -108,7 +132,12 @@ class ServerSettingsPage(ServerPage):
         self.save_button.clicked.connect(self.save)
         save_row.addWidget(self.save_button)
         general.layout_.addLayout(save_row)
-        grid.addWidget(general, 0, 0, Qt.AlignmentFlag.AlignTop)
+        main = QVBoxLayout()
+        main.setSpacing(s.lg)
+        main.addWidget(general)
+        main.addWidget(self._build_java_card())
+        main.addStretch(1)
+        grid.addLayout(main, 0, 0)
 
         # ------------------------------------------------- export / delete
         side = QVBoxLayout()
@@ -154,8 +183,131 @@ class ServerSettingsPage(ServerPage):
         self.body.addStretch(1)
         self.refresh()
 
+    # ------------------------------------------------------------------ java
+
+    def _build_java_card(self) -> Card:
+        s = TOKENS.spacing
+        card = Card(padding=s.lg)
+        card.layout_.setSpacing(s.md)
+        card.layout_.addWidget(label(_("JAVA"), "overline"))
+
+        self.java_mode = QComboBox()
+        for mode in sm.JAVA_MODES:
+            self.java_mode.addItem(_(sm.JAVA_MODE_LABELS[mode]), mode)
+        java_path = self.server.config.java_path
+        self.java_mode.setCurrentIndex(max(0, self.java_mode.findData(sm.java_mode(java_path))))
+        self.java_mode.currentIndexChanged.connect(self._update_java_widgets)
+        card.layout_.addWidget(Field(_("Java to use"), self.java_mode))
+
+        path_box = QWidget()
+        path_row = QHBoxLayout(path_box)
+        path_row.setContentsMargins(0, 0, 0, 0)
+        path_row.setSpacing(s.sm)
+        self.java_path_edit = QLineEdit(
+            java_path if sm.java_mode(java_path) == sm.JAVA_MODE_CUSTOM else "")
+        self.java_path_edit.setPlaceholderText(_("Path of the java executable"))
+        self.java_path_edit.textChanged.connect(lambda _t: self.java_path_field.set_error(None))
+        path_row.addWidget(self.java_path_edit, 1)
+        self.java_browse_button = icon_button("folder", _("Browse"))
+        self.java_browse_button.clicked.connect(self.browse_java)
+        path_row.addWidget(self.java_browse_button)
+        self.java_path_field = Field(_("Java executable"), path_box)
+        self.java_path_field.caption.setBuddy(self.java_path_edit)
+        card.layout_.addWidget(self.java_path_field)
+
+        self.java_required_label = label("", "muted")
+        card.layout_.addWidget(self.java_required_label)
+        self.java_in_use_label = label("", "muted")
+        self.java_in_use_label.setTextFormat(Qt.TextFormat.PlainText)
+        card.layout_.addWidget(self.java_in_use_label)
+        self.java_note = label("", "caption", wrap=True)
+        card.layout_.addWidget(self.java_note)
+        self._update_java_widgets()
+        return card
+
+    @property
+    def selected_java_path(self) -> str:
+        """``java_path`` chosen in the Java card."""
+        mode = self.java_mode.currentData()
+        if mode == sm.JAVA_MODE_AUTO:
+            return JAVA_AUTO
+        if mode == sm.JAVA_MODE_SYSTEM:
+            return sm.SYSTEM_JAVA
+        return self.java_path_edit.text().strip()
+
+    def browse_java(self) -> None:
+        path = self._choose_java_path(self, self.java_path_edit.text().strip())
+        if path:
+            self.java_path_edit.setText(path)
+
+    def _update_java_widgets(self, *_args) -> None:
+        """Enable/show the Java widgets from the mode and the server state."""
+        editable = not self.server.is_active
+        mode = self.java_mode.currentData()
+        self.java_mode.setEnabled(editable)
+        self.java_path_field.setVisible(mode == sm.JAVA_MODE_CUSTOM)
+        self.java_path_edit.setEnabled(editable)
+        self.java_browse_button.setEnabled(editable)
+        if not editable:
+            note = _("Stop the server to change its Java.")
+        elif mode == sm.JAVA_MODE_AUTO:
+            note = _("MCSC downloads the Java this Minecraft version needs (Eclipse Temurin) "
+                     "on the next start, if it's not already there.")
+        else:
+            note = _("If this Java stops working (e.g. after a version update), the server "
+                     "is moved to automatic Java when it starts.")
+        self.java_note.setText(note)
+
+    def reload_java(self) -> None:
+        """Read the required Java and the Java in use (in the background: it runs Java)."""
+        self._java_request += 1
+        request = self._java_request
+        self.java_required_label.setText(_("Required: …"))
+        self.java_in_use_label.setText(_("In use: …"))
+
+        def loaded(status: sm.JavaStatus) -> None:
+            if request != self._java_request:
+                return
+            if status.required is None:
+                self.java_required_label.setText(_("Required: unknown"))
+            else:
+                self.java_required_label.setText(
+                    _("Required: Java {major}", major=status.required))
+            if status.runtime is not None:
+                self.java_in_use_label.setText(
+                    _("In use: {java}", java=sm.java_runtime_label(status.runtime)))
+            elif status.mode == sm.JAVA_MODE_AUTO:
+                self.java_in_use_label.setText(_("In use: downloaded at the next start"))
+            else:
+                self.java_in_use_label.setText(_("In use: not found"))
+
+        def failed(_error: Exception) -> None:
+            if request == self._java_request:
+                self.java_required_label.setText(_("Required: unknown"))
+                self.java_in_use_label.setText(_("In use: unknown"))
+
+        run_blocking(sm.java_status, self.server, on_success=loaded, on_error=failed,
+                     show_errors=False)
+
+    def _refresh_java(self) -> None:
+        config = self.server.config
+        key = (config.java_path, config.version, self.server.state)
+        if key != self._java_key:
+            if self._java_key is not None and key[0] != self._java_key[0]:
+                # Changed outside this page (e.g. moved to automatic Java at start)
+                self.java_mode.setCurrentIndex(
+                    max(0, self.java_mode.findData(sm.java_mode(config.java_path))))
+                if sm.java_mode(config.java_path) == sm.JAVA_MODE_CUSTOM:
+                    self.java_path_edit.setText(config.java_path)
+            self._java_key = key
+            self.reload_java()
+        self._update_java_widgets()
+
+    # --------------------------------------------------------------- refresh
+
     def refresh(self) -> None:
         super().refresh()
+        self._refresh_java()
         busy = sm.is_busy(self.server)
         self.save_button.setEnabled(not busy)
         self.delete_button.setEnabled(not busy)
@@ -166,6 +318,10 @@ class ServerSettingsPage(ServerPage):
         clone_reason = sm.clone_block_reason(self.server)
         self.clone_button.setEnabled(clone_reason is None)
         self.clone_button.setToolTip(clone_reason or "")
+        self.version_edit.setText(self.server.version)
+        update_reason = sm.upgrade_block_reason(self.server)
+        self.update_version_button.setEnabled(update_reason is None)
+        self.update_version_button.setToolTip(update_reason or "")
 
     def _update_tracking_note(self, *_args) -> None:
         # Compared with what the running server uses, also after saving
@@ -183,21 +339,36 @@ class ServerSettingsPage(ServerPage):
         policy = self.auto_backup.currentData()
         auto_start = self.auto_start.isChecked()
         tracking = self.player_tracking.isChecked()
+        java_path = self.selected_java_path
+        self.java_path_field.set_error(None)
+        if not java_path:
+            self.java_path_field.set_error(_("Choose a Java executable"))
+            return
 
         def done(_result) -> None:
             self._saved_policy = policy
             self._saved_auto_start = auto_start
             self._saved_player_tracking = tracking
+            self._refresh_java()
+
+        def failed(error: Exception) -> None:
+            if isinstance(error, (ValueError, IncompatibleJavaError)) \
+                    and java_path != self.server.config.java_path:
+                field = self.java_path_field if self.java_path_field.isVisible() else None
+                if field is not None:
+                    field.set_error(sm.error_message(error))
 
         run_blocking(
             sm.update_server, self.server, self.name.widget.text(), self.ram.value(),
             policy if policy != self._saved_policy else None,
             auto_start if auto_start != self._saved_auto_start else None,
             tracking if tracking != self._saved_player_tracking else None,
+            java_path if java_path != self.server.config.java_path else None,
             progress=_("Saving settings of server '{name}'", name=self.server.name),
             success=_("Settings saved!"),
             disable=[self.save_button],
             on_success=done,
+            on_error=failed,
         )
 
     def export(self) -> None:

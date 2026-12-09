@@ -30,6 +30,7 @@ class ServerCard(Card):
     stop_requested = Signal(str)
     edit_requested = Signal(str)
     clone_requested = Signal(str)
+    update_version_requested = Signal(str)
     delete_requested = Signal(str)
 
     MIN_WIDTH = 300
@@ -94,6 +95,7 @@ class ServerCard(Card):
             f"{config.server_type.label} · {config.version} · {config.ram_gb} GB RAM"
         )
         self.badge.set_state(self.server.state)
+        self.badge.set_installed(self.server.installed)
         self.badge.set_activity(sm.activity_label(self.server))
         self.auto_start_icon.setVisible(sm.server_auto_start(self.server))
         self.start_button.setEnabled(sm.can_start(self.server))
@@ -113,7 +115,7 @@ class ServerCard(Card):
     # ---------------------------------------------------------- context menu
 
     def build_menu(self) -> ContextMenu:
-        """Edit / Clone / Delete menu, enabled from the server's current state."""
+        """Edit / Clone / Update version / Delete menu, enabled from the server's current state."""
         menu = ContextMenu(self)
         menu.setToolTipsVisible(True)
         server_id = self.server.id
@@ -121,6 +123,8 @@ class ServerCard(Card):
         edit.triggered.connect(lambda: self.edit_requested.emit(server_id))
         clone = menu.add_action(_("Clone"), "content_copy")
         clone.triggered.connect(lambda: self.clone_requested.emit(server_id))
+        update = menu.add_action(_("Update version"), "upgrade")
+        update.triggered.connect(lambda: self.update_version_requested.emit(server_id))
         auto_start = menu.add_action(_("Start when the app opens"), "auto_start")
         auto_start.setCheckable(True)
         auto_start.setChecked(sm.server_auto_start(self.server))
@@ -129,6 +133,7 @@ class ServerCard(Card):
         delete = menu.add_danger_action(_("Delete"), "delete")
         delete.triggered.connect(lambda: self.delete_requested.emit(server_id))
         for action, reason in ((clone, sm.clone_block_reason(self.server)),
+                               (update, sm.upgrade_block_reason(self.server)),
                                (delete, sm.delete_block_reason(self.server))):
             action.setEnabled(reason is None)
             action.setToolTip(reason or "")

@@ -18,6 +18,12 @@ Backups, restore, export and import are done by pymcsc (archives in
 ``BACKUPS_DIR_PATH/<server id>/``); the app adds the automatic backup policy
 (app-wide setting + per-server override in :mod:`mcsc_gui.core.server_prefs`),
 retention, telemetry and notifications.
+
+New servers are only registered when created: pymcsc downloads Java (Temurin
+runtimes shared in ``JAVA_DIR_PATH``) and the server files on the first start,
+in the ``INSTALLING`` state, writing the progress in the console. The app turns
+the pymcsc events (installation finished, Java switched to automatic, Java too
+old) into notifications and telemetry.
 """
 
 from __future__ import annotations
@@ -26,9 +32,11 @@ import asyncio
 import importlib.metadata
 import logging
 import os
+import string
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -39,29 +47,46 @@ from mcsc import (
     BackupKind,
     BackupManifest,
     DetectedServer,
+    JAVA_AUTO,
     DownloadError,
     EulaNotAcceptedError,
     IncompatibleBackupError,
+    IncompatibleJavaError,
+    InstallCancelledError,
     InstallError,
     InsufficientDiskSpaceError,
     InvalidArchiveError,
     InvalidServerFolderError,
+    JavaExitDiagnosis,
+    JavaInstallFinished,
     JavaNotFoundError,
+    JavaNotInstalledError,
+    JavaRuntime,
+    JavaSwitchedToAuto,
+    JavaSwitchReason,
     MCSCError,
     MinecraftServer,
     ServerBusyError,
     ServerConfig,
+    ServerEvent,
+    ServerInstalled,
     ServerManager,
     ServerNotFoundError,
+    ServerNotInstalledError,
     ServerNotRunningError,
     ServerRunningError,
     ServerState,
     ServerType,
     UnsupportedArchiveVersionError,
+    UnsupportedPlatformError,
     UnsupportedVersionError,
     VersionNotFoundError,
     detect_server_folder,
+    probe_java,
 )
+from mcsc.java import java_satisfies
+from mcsc.manager import VERSION_CHANGE_MARKER
+from mcsc.versions import minecraft_version, version_key
 
 from mcsc_gui.config import settings as mcssettings
 from mcsc_gui.core import players, stats_history
@@ -75,7 +100,7 @@ from mcsc_gui.core.user_settings import (
     DEFAULT_BACKUP_RETENTION,
     UserSettings,
 )
-from mcsc_gui.telemetry import send_event_async
+from mcsc_gui.telemetry import get_telemetry_client, send_event_async
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +118,7 @@ manager = ServerManager(
     mcssettings.SERVERS_JSON_PATH,
     output_buffer=mcssettings.MAX_LOG_LINES,
     backups_dir=mcssettings.BACKUPS_DIR_PATH,
+    java_dir=mcssettings.JAVA_DIR_PATH,
     app_version=_app_version(),
 )
 
@@ -107,10 +133,28 @@ SERVER_TYPES: dict[int, str] = {int(t): t.label for t in ServerType}
 
 STATE_LABELS: dict[ServerState, str] = {
     ServerState.STOPPED: "Stopped",
+    ServerState.INSTALLING: "Installing",
     ServerState.STARTING: "Starting",
     ServerState.RUNNING: "Running",
     ServerState.STOPPING: "Stopping",
 }
+
+# A stopped server whose files are downloaded on its first start
+NOT_INSTALLED_LABEL = "Not installed"
+NOT_INSTALLED_REASON = "The server is not installed yet: start it once"
+
+# Java used by a server (ServerConfig.java_path): "auto" (runtime downloaded by
+# pymcsc for the Minecraft version), "java" (the one on PATH) or an executable
+JAVA_MODE_AUTO = "auto"
+JAVA_MODE_SYSTEM = "system"
+JAVA_MODE_CUSTOM = "custom"
+JAVA_MODES: tuple[str, ...] = (JAVA_MODE_AUTO, JAVA_MODE_SYSTEM, JAVA_MODE_CUSTOM)
+JAVA_MODE_LABELS: dict[str, str] = {
+    JAVA_MODE_AUTO: "Automatic (recommended)",
+    JAVA_MODE_SYSTEM: "System Java",
+    JAVA_MODE_CUSTOM: "Custom path",
+}
+SYSTEM_JAVA = "java"
 
 # Per-server preference: start the server when the app opens
 AUTO_START_PREF = "auto_start"
@@ -123,6 +167,9 @@ AUTO_START_POLL = 0.5
 PLAYER_TRACKING_PREF = "player_tracking"
 # Servers being started by auto_start_servers (telemetry "trigger")
 _auto_starting: set[str] = set()
+# Servers whose current run reached STARTING ("server_start" sent once per run, even
+# when a Java download goes STARTING -> INSTALLING -> STARTING)
+_started_runs: set[str] = set()
 
 # Automatic backup policy of a server: "default" follows the app setting
 DEFAULT_POLICY = "default"
@@ -142,6 +189,9 @@ BACKUP_KIND_LABELS: dict[BackupKind, str] = {
     BackupKind.EXPORT: "Export",
 }
 
+# Operation name of a version update (the same as pymcsc's)
+CHANGE_VERSION_OPERATION = "change version"
+
 # What a busy server is doing (pymcsc operation names + the app's own)
 OPERATION_LABELS: dict[str, str] = {
     "backup": "Backing up…",
@@ -150,22 +200,39 @@ OPERATION_LABELS: dict[str, str] = {
     "delete": "Deleting…",
     "delete backup": "Deleting…",
     "clone": "Cloning…",
+    CHANGE_VERSION_OPERATION: "Updating version…",
 }
-
 
 
 class CloneNotSupportedError(InvalidServerFolderError):
     """The server's folder can't be copied into a new server (e.g. legacy Forge layout)."""
 
 
-# Most specific first: the first matching type wins.
+# Messages without the placeholders, used when the error doesn't carry the values
+_ERROR_FALLBACKS: dict[type[MCSCError], str] = {
+    IncompatibleJavaError: "The configured Java is too old for this server. Choose automatic "
+                           "Java in the server settings",
+    JavaNotInstalledError: "The Java this server needs couldn't be downloaded. Check your "
+                           "internet connection",
+}
+
+# Most specific first: the first matching type wins. Messages may use the error's
+# attributes as placeholders ({required}, {found}): see error_message().
 ERROR_MESSAGES: tuple[tuple[type[MCSCError], str], ...] = (
     (ServerBusyError, "Wait until the current operation on this server is finished"),
     (EulaNotAcceptedError, "EULA not accepted"),
+    (ServerNotInstalledError, NOT_INSTALLED_REASON),
     (ServerRunningError, "Can't do this while the server is running"),
     (ServerNotRunningError, "The server is not running"),
     (ServerNotFoundError, "Invalid server"),
-    (JavaNotFoundError, "Java not found. Install Java and try again"),
+    (InstallCancelledError, "Installation cancelled"),
+    (IncompatibleJavaError, "Java {found} is too old: this server needs Java {required} or "
+                            "newer. Choose automatic Java in the server settings"),
+    (JavaNotInstalledError, "Java {required} is needed and couldn't be downloaded. Check your "
+                            "internet connection"),
+    (UnsupportedPlatformError, "Automatic Java is not available on this system: set the path "
+                               "of a Java executable in the server settings"),
+    (JavaNotFoundError, "Java not found. Choose automatic Java in the server settings"),
     (UnsupportedVersionError, "Unsupported Forge Version. THIS IS NOT A BUG!"),
     (VersionNotFoundError, "Version URL not found"),
     (DownloadError, "Download failed. Check your internet connection"),
@@ -248,11 +315,27 @@ def status_label(state: ServerState) -> str:
     return _(STATE_LABELS[ServerState(state)])
 
 
+def server_status_label(server: MinecraftServer) -> str:
+    """Like :func:`status_label`, but "Not installed" for a stopped server never started."""
+    if server.state is ServerState.STOPPED and not server.installed:
+        return _(NOT_INSTALLED_LABEL)
+    return status_label(server.state)
+
+
 def error_message(error: Exception) -> str:
-    """Translated message for an error raised by pymcsc (or any other error)."""
+    """Translated message for an error raised by pymcsc (or any other error).
+
+    Placeholders of the message (``{required}``, ``{found}``) are filled from
+    the error's attributes; if one is missing the generic message is used.
+    """
     for error_type, message in ERROR_MESSAGES:
         if isinstance(error, error_type):
-            return _(message)
+            params = {k: v for k, v in vars(error).items()
+                      if not k.startswith("_") and v is not None}
+            placeholders = {f for _t, f, _s, _c in string.Formatter().parse(message) if f}
+            if placeholders - params.keys():
+                return _(_ERROR_FALLBACKS.get(error_type, message))
+            return _(message, **params)
     return str(error)
 
 
@@ -290,18 +373,18 @@ def can_start(server: MinecraftServer) -> bool:
 
 
 def can_stop(server: MinecraftServer) -> bool:
-    """True when the stop button should be enabled."""
-    return server.state in (ServerState.STARTING, ServerState.RUNNING)
+    """True when the stop button should be enabled (also to cancel an installation)."""
+    return server.state in (ServerState.INSTALLING, ServerState.STARTING, ServerState.RUNNING)
 
 
 def can_backup(server: MinecraftServer) -> bool:
-    """True when backup, export and restore are possible (stopped and idle server)."""
-    return server.state is ServerState.STOPPED and not is_busy(server)
+    """True when backup, export and restore are possible (stopped, idle, installed server)."""
+    return server.state is ServerState.STOPPED and not is_busy(server) and server.installed
 
 
 def can_clone(server: MinecraftServer) -> bool:
-    """True when the server can be cloned (stopped and idle)."""
-    return server.state is ServerState.STOPPED and not is_busy(server)
+    """True when the server can be cloned (stopped, idle and installed)."""
+    return server.state is ServerState.STOPPED and not is_busy(server) and server.installed
 
 
 def can_delete(server: MinecraftServer) -> bool:
@@ -313,8 +396,10 @@ def clone_block_reason(server: MinecraftServer) -> str | None:
     """Why the server can't be cloned now (translated), ``None`` if it can."""
     if is_busy(server):
         return activity_label(server)
-    if not can_clone(server):
+    if server.state is not ServerState.STOPPED:
         return _("Stop the server to clone it")
+    if not server.installed:
+        return _(NOT_INSTALLED_REASON)
     return None
 
 
@@ -358,12 +443,39 @@ async def _send_event(event: str, details: dict[str, Any]) -> None:
         logger.warning(f"Can't send telemetry event {event}: {e}")
 
 
+def _send_event_in_background(event: str, details: dict[str, Any]) -> None:
+    """Telemetry from any thread, without waiting for it (e.g. from a download worker)."""
+    def send() -> None:
+        try:
+            get_telemetry_client().send_event(event, details)
+        except Exception as e:  # pylint: disable=broad-exception-caught
+            logger.warning(f"Can't send telemetry event {event}: {e}")
+
+    threading.Thread(target=send, name=f"telemetry-{event}", daemon=True).start()
+
+
 # --------------------------------------------------------------- lifecycle
+
+
+def is_new_run(server: MinecraftServer, old: ServerState | str, new: ServerState | str) -> bool:
+    """True when a state change starts a new run whose console starts empty.
+
+    That is leaving ``STOPPED``, except for the automatic restart with the
+    automatic Java (the console keeps the error that caused it).
+    """
+    if ServerState(old) is not ServerState.STOPPED or ServerState(new) is ServerState.STOPPED:
+        return False
+    diagnosis = server.exit_diagnosis
+    return not (diagnosis is not None and diagnosis.restarted)
 
 
 async def _on_state_change(server: MinecraftServer, old: ServerState, new: ServerState) -> None:
     """Server state listener: players and stats tracking, start/stop telemetry and the
-    "on stop" automatic backup."""
+    "on stop" automatic backup.
+
+    An installation that fails or is cancelled (``INSTALLING -> STOPPED``) is not
+    a run: no ``server_stop`` and no automatic backup.
+    """
     if new is ServerState.RUNNING:
         players.start_tracking(server, use_query=player_tracking_enabled(server))
         stats_history.start_recording(server)
@@ -371,15 +483,80 @@ async def _on_state_change(server: MinecraftServer, old: ServerState, new: Serve
         players.stop_tracking(server.id)
         stats_history.stop_recording(server.id)
 
-    if new is ServerState.STARTING:
+    if old is ServerState.STOPPED:
+        _started_runs.discard(server.id)  # a new run (or installation) begins
+    if new is ServerState.STARTING and server.id not in _started_runs:
+        _started_runs.add(server.id)
         details = telemetry_details(server)
         if server.id in _auto_starting:
             details["trigger"] = "auto"
         await send_event_async("server_start", details=details)
     elif new is ServerState.STOPPED and old is not ServerState.STOPPED:
-        if effective_backup_policy(server) == "on_stop":
+        if server.id not in _started_runs:
+            return
+        _started_runs.discard(server.id)
+        diagnosis = server.exit_diagnosis
+        restarting = diagnosis is not None and diagnosis.restarted
+        if effective_backup_policy(server) == "on_stop" and server.installed \
+                and not restarting:
             _schedule_auto_backup(server)
         await send_event_async("server_stop", details=telemetry_details(server))
+
+
+def java_switch_message(server: MinecraftServer, event: JavaSwitchedToAuto) -> str:
+    """Translated notification for a server moved to the automatic Java."""
+    if event.reason is JavaSwitchReason.CLASS_VERSION:
+        return _("Server '{name}' needs Java {required}: it was moved to automatic Java "
+                 "and restarted", name=server.name, required=event.required)
+    if event.reason is JavaSwitchReason.MISSING or event.found is None:
+        return _("The Java of server '{name}' was not found: it now uses automatic Java "
+                 "(Java {required})", name=server.name, required=event.required)
+    return _("Java {found} is too old for server '{name}': it now uses automatic Java "
+             "(Java {required})", name=server.name, found=event.found,
+             required=event.required)
+
+
+async def _on_server_event(server: MinecraftServer, event: ServerEvent) -> None:
+    """pymcsc event listener: installation, Java changes and diagnosis (notifications,
+    telemetry and UI refresh)."""
+    if isinstance(event, ServerInstalled):
+        _fire(_updated_callbacks, server)
+        details = {
+            **telemetry_details(server),
+            "success": event.success,
+            "duration_s": round(event.duration_s, 1),
+        }
+        if event.error is not None:
+            details["error"] = type(event.error).__name__
+        await _send_event("server_install", details)
+    elif isinstance(event, JavaSwitchedToAuto):
+        _fire(_updated_callbacks, server)
+        notify_warning(java_switch_message(server, event))
+        await _send_event("java_switched_to_auto", {
+            **telemetry_details(server),
+            "reason": str(event.reason),
+            "required": event.required,
+            "found": event.found,
+        })
+    elif isinstance(event, JavaExitDiagnosis) and not event.restarted:
+        # Already on automatic Java (or no Java manager): nothing more MCSC can do
+        get_notifier().error(_("Server '{name}' needs Java {required} or newer to start",
+                               name=server.name, required=event.required))
+
+
+def _on_java_installed(event: JavaInstallFinished) -> None:
+    """JavaManager listener (download worker thread): ``java_install`` telemetry."""
+    _send_event_in_background("java_install", {
+        "major": event.major,
+        "feature": event.feature,
+        "os": event.os,
+        "arch": event.arch,
+        "success": event.success,
+        "duration_s": round(event.duration_s, 1),
+    })
+
+
+manager.java.add_install_listener(_on_java_installed)
 
 
 def _on_output(server: MinecraftServer, line: str) -> None:
@@ -393,6 +570,7 @@ def _attach(server: MinecraftServer) -> MinecraftServer:
     if server.id not in _attached:
         server.add_state_listener(_on_state_change)
         server.add_output_listener(_on_output)
+        server.add_event_listener(_on_server_event)
         _attached.add(server.id)
     return server
 
@@ -400,7 +578,8 @@ def _attach(server: MinecraftServer) -> MinecraftServer:
 def _detach(server: MinecraftServer) -> None:
     _attached.discard(server.id)
     for remove, listener in ((server.remove_state_listener, _on_state_change),
-                             (server.remove_output_listener, _on_output)):
+                             (server.remove_output_listener, _on_output),
+                             (server.remove_event_listener, _on_server_event)):
         try:
             remove(listener)
         except ValueError:
@@ -417,7 +596,12 @@ def load_servers() -> list[MinecraftServer]:
 
 
 def cleanup_temporary_files() -> None:
-    """Remove leftovers of interrupted backups, restores and imports (call at startup). Never raises."""
+    """Remove leftovers of interrupted backups, restores, imports and version updates
+    (call at startup). Never raises.
+
+    pymcsc rolls back an interrupted version update (or completes it, if the
+    registry had already been saved with the new version).
+    """
     try:
         removed = manager.cleanup_temporary_files()
     except Exception:  # pylint: disable=broad-exception-caught
@@ -425,6 +609,9 @@ def cleanup_temporary_files() -> None:
         return
     if removed:
         logger.info(f"Removed {len(removed)} leftover temporary files")
+    for path in removed:
+        if path.name == VERSION_CHANGE_MARKER:
+            logger.warning(f"Recovered the interrupted version update of {path.parent}")
 
 
 def register_server(config: ServerConfig) -> MinecraftServer:
@@ -445,7 +632,7 @@ def find_server(uuid: str) -> MinecraftServer | None:
 
 
 def any_server_active() -> bool:
-    """True if at least one server process is alive."""
+    """True if at least one server process is alive or a server is installing."""
     return bool(manager.active_servers)
 
 
@@ -476,7 +663,8 @@ async def create_server(
     ram_gb: int,
     accept_eula: bool,
 ) -> MinecraftServer:
-    """Download, install and register a new server without blocking the UI."""
+    """Register a new server. Instant: its files (and Java, if needed) are downloaded
+    by pymcsc on the first start, with the progress in the console."""
     name = (name or "").strip()
     if not name:
         raise ValueError(_("Server name can't be empty"))
@@ -499,17 +687,26 @@ async def create_server(
 
 def update_server(server: MinecraftServer, name: str, ram_gb: int,
                   auto_backup: str | None = None, auto_start: bool | None = None,
-                  player_tracking: bool | None = None) -> None:
-    """Change a server's editable settings and persist them.
+                  player_tracking: bool | None = None, java_path: str | None = None) -> None:
+    """Change a server's editable settings and persist them. Blocking (it may run Java).
 
     ``auto_backup`` (one of :data:`SERVER_BACKUP_POLICIES`) is the server's
     automatic backup override, ``auto_start`` whether it starts when the app
-    opens and ``player_tracking`` whether the app turns Query on to read the
-    online players; ``None`` leaves them unchanged.
+    opens, ``player_tracking`` whether the app turns Query on to read the
+    online players and ``java_path`` the Java to use (``"auto"``, ``"java"``
+    or an executable, checked with :func:`check_java`); ``None`` leaves them
+    unchanged.
     """
     name = (name or "").strip()
     if not name:
         raise ValueError(_("Server name can't be empty"))
+    if java_path is not None and java_path != server.config.java_path:
+        if server.is_active:
+            raise ServerRunningError(f"Can't change the Java of server {server.name!r} "
+                                     f"while it's {server.state}")
+        if java_path != JAVA_AUTO:
+            check_java(server, java_path)
+        server.config.java_path = java_path
     if auto_backup is not None:
         set_server_backup_policy(server, auto_backup)
     if auto_start is not None:
@@ -543,21 +740,28 @@ async def delete_server(server: MinecraftServer, delete_files: bool,
 async def start_server(server: MinecraftServer) -> None:
     """Start a server, notifying the user on failure.
 
-    With the "on start" automatic backup policy the server is backed up first;
-    a failed backup is only a warning, the server starts anyway. A busy server
-    (backup, restore, clone...) is never started.
+    A server never started is installed first (Java and server files, in the
+    ``INSTALLING`` state): this returns once the process is spawned, or when
+    the installation fails or is cancelled with :func:`stop_server` (not
+    reported: the user asked for it).
+
+    With the "on start" automatic backup policy the server is backed up first
+    (if installed); a failed backup is only a warning, the server starts
+    anyway. A busy server (backup, restore, clone...) is never started.
     """
     operation = server_operation(server)
     if operation is not None:
         notify_error(ServerBusyError(f"Server {server.name!r} is busy ({operation} in progress)"))
         return
-    if not server.is_active and not is_busy(server) \
+    if not server.is_active and not is_busy(server) and server.installed \
             and effective_backup_policy(server) == "on_start":
         await auto_backup(server)
     if not server.is_active and player_tracking_enabled(server):
         await _enable_query(server)
     try:
         await server.start()
+    except InstallCancelledError:
+        logger.info(f"Start of server {server.id} cancelled")
     except MCSCError as e:
         logger.error(f"Can't start server {server.id}: {e}")
         notify_error(e)
@@ -963,6 +1167,230 @@ async def clone_server(source: MinecraftServer, name: str, ram_gb: int,
     _fire(_added_callbacks, server)
     await _send_event("server_clone", {**telemetry_details(server), "source_uuid": source.id})
     return server
+
+
+# ----------------------------------------------------------- version update
+
+
+# Server types whose mods are tied to the Minecraft version
+_MODDED_TYPES = (ServerType.FORGE, ServerType.FABRIC)
+
+
+@dataclass(frozen=True)
+class UpgradePlan:
+    """What updating ``server`` to ``target_version`` implies (see :func:`upgrade_plan`)."""
+
+    server: MinecraftServer
+    target_version: str
+    is_downgrade: bool
+    """The target is older than the current version (worlds can't be downgraded)."""
+    changes_minecraft_version: bool
+    """Modded server (Forge/Fabric) moving to another Minecraft version: mods must be replaced."""
+    backup_required: bool
+    """The before-update backup can't be skipped (downgrades, unknown current version)."""
+    warnings: list[str] = field(default_factory=list)
+    """Translated warnings to show before confirming."""
+
+
+def is_known_version(version: str) -> bool:
+    """True if ``version`` can be compared with others (legacy servers may have none)."""
+    return any(version_key(version or ""))
+
+
+def is_downgrade(server: MinecraftServer, version: str) -> bool:
+    """True if ``version`` is older than the server's (known) current version."""
+    current = server.version
+    return is_known_version(current) and version_key(version) < version_key(current)
+
+
+def is_upgrading(server: MinecraftServer) -> bool:
+    """True while the server's version is being updated."""
+    return server_operation(server) == CHANGE_VERSION_OPERATION
+
+
+def can_upgrade(server: MinecraftServer) -> bool:
+    """True when the server's version can be updated (stopped, idle and installed)."""
+    return server.state is ServerState.STOPPED and not is_busy(server) and server.installed
+
+
+def upgrade_block_reason(server: MinecraftServer) -> str | None:
+    """Why the version can't be updated now (translated), ``None`` if it can."""
+    if is_busy(server):
+        return activity_label(server)
+    if server.state is not ServerState.STOPPED:
+        return _("Stop the server to update it")
+    if not server.installed:
+        return _(NOT_INSTALLED_REASON)
+    return None
+
+
+def upgrade_targets(server: MinecraftServer, include_older: bool = False) -> list[str]:
+    """Versions ``server`` can be updated to, newest first. Blocking.
+
+    Same server type, filtered by the stable/snapshot setting, without the current
+    version; only newer ones unless ``include_older``. If the current version is
+    unknown or can't be compared, every version is offered. Raises
+    :class:`~mcsc.MCSCError` if the version list can't be loaded.
+    """
+    versions = manager.catalog.versions(
+        server.config.server_type,
+        stable_only=mcssettings.JAR_VERSIONS_FILTER == "stable",
+    )
+    current = server.version
+    versions = [v for v in versions if v != current]
+    if include_older or not is_known_version(current):
+        return versions
+    key = version_key(current)
+    return [v for v in versions if version_key(v) > key]
+
+
+def upgrade_plan(server: MinecraftServer, version: str) -> UpgradePlan:
+    """Downgrade/compatibility checks and warnings for updating ``server`` to ``version``."""
+    current = server.version
+    server_type = server.config.server_type
+    known = is_known_version(current)
+    downgrade = is_downgrade(server, version)
+    changes_mc = server_type in _MODDED_TYPES and (
+        not known or minecraft_version(version) != minecraft_version(current))
+    warnings: list[str] = []
+    if downgrade:
+        warnings.append(_("Minecraft can't downgrade worlds: the world may get corrupted. "
+                          "A backup is required."))
+    if not known:
+        warnings.append(_("The current version of this server is unknown: a backup is "
+                          "required."))
+    if server_type is ServerType.PAPER:
+        warnings.append(_("Plugins are not updated: check that they support the new "
+                          "version."))
+    elif server_type in _MODDED_TYPES:
+        warnings.append(_("Mods are not updated and may not be compatible with the new "
+                          "version."))
+    if changes_mc:
+        warnings.append(_("The Minecraft version changes: the mods will almost certainly "
+                          "need to be replaced."))
+    return UpgradePlan(
+        server=server,
+        target_version=version,
+        is_downgrade=downgrade,
+        changes_minecraft_version=changes_mc,
+        backup_required=downgrade or not known,
+        warnings=warnings,
+    )
+
+
+async def upgrade_server(server: MinecraftServer, version: str, *, backup: bool = True,
+                         progress: Callable[[int, int], Any] | None = None) -> Backup | None:
+    """Move a stopped server to another version of its type; returns the backup made first.
+
+    pymcsc backs up (``before_upgrade``), installs the new files and saves the
+    registry; on failure the server is left as it was. The server is busy
+    ("change version") for the whole update, so it can't be started meanwhile.
+    ``progress`` reports the backup.
+    """
+    version = (version or "").strip()
+    if not version:
+        raise ValueError(_("Server version can't be empty"))
+    plan = upgrade_plan(server, version)
+    if plan.backup_required and not backup:
+        raise ValueError(_("A backup is required for this update"))
+    from_version = server.version
+    logger.info(f"Updating server {server.id} from {from_version} to {version}...")
+    try:
+        with _operation(server, CHANGE_VERSION_OPERATION):
+            safety = await manager.change_version_async(server, version, backup=backup,
+                                                        progress=progress)
+    finally:
+        # Also on failure: the backup may exist and the version may have been restored
+        _fire(_updated_callbacks, server)
+        if backup:
+            _fire(_backups_callbacks, server)
+    logger.info(f"Updated server {server.id} from {from_version} to {version}")
+    await _send_event("server_update", {
+        **telemetry_details(server),
+        "from_version": from_version,
+        "to_version": version,
+        "downgrade": plan.is_downgrade,
+        "backup": backup,
+    })
+    return safety
+
+
+# --------------------------------------------------------------------- java
+
+
+@dataclass(frozen=True)
+class JavaStatus:
+    """What the Java card of a server shows (see :func:`java_status`)."""
+
+    mode: str
+    """One of :data:`JAVA_MODES`."""
+    java_path: str
+    """``ServerConfig.java_path``."""
+    required: int | None
+    """Java major version the server's Minecraft version needs (``None`` if unknown)."""
+    runtime: JavaRuntime | None
+    """The Java the server uses (or would use at the next start), ``None`` if none works yet."""
+
+
+def java_mode(java_path: str) -> str:
+    """:data:`JAVA_MODES` value of a ``java_path``."""
+    if java_path == JAVA_AUTO:
+        return JAVA_MODE_AUTO
+    if java_path == SYSTEM_JAVA:
+        return JAVA_MODE_SYSTEM
+    return JAVA_MODE_CUSTOM
+
+
+def required_java(server: MinecraftServer) -> int | None:
+    """Java major version needed by the server. Blocking (may read the Mojang manifest once)."""
+    try:
+        return manager.java.requirement(server.version, server.config.server_type).major
+    except Exception as e:  # pylint: disable=broad-exception-caught
+        logger.warning(f"Can't get the Java required by server {server.id}: {e}")
+        return None
+
+
+def java_status(server: MinecraftServer) -> JavaStatus:
+    """Java mode, required version and Java in use of a server. Blocking (runs Java)."""
+    java_path = server.config.java_path
+    required = required_java(server)
+    runtime = server.java_runtime if server.is_active else None
+    if runtime is None:
+        if java_path == JAVA_AUTO:
+            runtime = manager.java.find(required) if required is not None else None
+        else:
+            runtime = probe_java(java_path)
+    return JavaStatus(java_mode(java_path), java_path, required, runtime)
+
+
+def java_runtime_label(runtime: JavaRuntime) -> str:
+    """"Temurin 21.0.5+11", "Oracle Corporation 17.0.2"..."""
+    vendor = "Temurin" if runtime.managed else (runtime.vendor or "Java")
+    return f"{vendor} {runtime.version}"
+
+
+def check_java(server: MinecraftServer, java_path: str) -> JavaRuntime:
+    """Check that ``java_path`` is a Java able to run ``server``. Blocking (runs Java).
+
+    Raises :class:`ValueError` (translated) if it isn't a working Java, or
+    :class:`~mcsc.IncompatibleJavaError` if it's too old.
+    """
+    java_path = (java_path or "").strip()
+    if not java_path:
+        raise ValueError(_("Choose a Java executable"))
+    runtime = probe_java(java_path)
+    if runtime is None:
+        if java_path == SYSTEM_JAVA:
+            raise ValueError(_("Java is not installed on this system"))
+        raise ValueError(_("This file is not a working Java executable"))
+    required = required_java(server)
+    if required is not None and not java_satisfies(runtime.major, required):
+        raise IncompatibleJavaError(
+            f"Java {runtime.major} is too old for Minecraft {server.version} "
+            f"(requires Java {required})",
+            required=required, found=runtime.major, path=java_path,
+        )
+    return runtime
 
 
 def connection_address(server: MinecraftServer) -> str:

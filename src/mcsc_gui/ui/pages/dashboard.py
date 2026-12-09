@@ -92,6 +92,7 @@ class DashboardPage(QWidget):
     # Context menu of a card (server_id)
     edit_server = Signal(str)
     clone_server = Signal(str)
+    update_server_version = Signal(str)
     delete_server = Signal(str)
 
     def __init__(self, events: ServerEvents,
@@ -181,6 +182,7 @@ class DashboardPage(QWidget):
         card.stop_requested.connect(self._stop)
         card.edit_requested.connect(self.edit_server)
         card.clone_requested.connect(self.clone_server)
+        card.update_version_requested.connect(self.update_server_version)
         card.delete_requested.connect(self.delete_server)
         self._cards[server.id] = card
         self.grid.add(card)

@@ -16,8 +16,8 @@ class ConfirmQuitDialog(MessageDialog):
     def __init__(self, parent: QWidget, *, operations: bool = False) -> None:
         message = _("There are still servers running. Are you sure you want to quit?")
         if operations:
-            message = _("A backup, restore, export or import is in progress: quitting now "
-                        "cancels it. Are you sure you want to quit?")
+            message = _("A backup, restore, export, import or version update is in progress: "
+                        "quitting now cancels it. Are you sure you want to quit?")
         super().__init__(
             parent, _("Are you sure?"), message,
             confirm=_("Yes, quit"), cancel=_("No, take me back"), confirm_variant="danger",

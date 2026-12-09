@@ -70,6 +70,7 @@ class ServerHeader(QWidget):
         config = server.config
         self.name_label.setText(config.name)
         self.badge.set_state(server.state)
+        self.badge.set_installed(server.installed)
         self.badge.set_activity(sm.activity_label(server))
         self.start_button.setEnabled(sm.can_start(server))
         self.stop_button.setEnabled(sm.can_stop(server))
@@ -93,6 +94,7 @@ class ServerPage(QWidget):
     edit_file_requested = Signal(str, str)  # server_id, filename
     delete_requested = Signal(str)  # server_id
     clone_requested = Signal(str)  # server_id
+    update_version_requested = Signal(str)  # server_id
 
     def __init__(self, server: MinecraftServer, events: ServerEvents,
                  parent: QWidget | None = None) -> None:

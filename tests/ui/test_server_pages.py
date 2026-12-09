@@ -393,6 +393,36 @@ def test_settings_page_clone(qtbot, server, events):
         page.dispose()
 
 
+def test_settings_page_update_version(qtbot, server, events):
+    page = open_page(qtbot, ServerSettingsPage(server, events))
+    try:
+        assert page.version_edit.text() == server.version
+        assert page.update_version_button.isEnabled()
+        with qtbot.waitSignal(page.update_version_requested) as blocker:
+            page.update_version_button.click()
+        assert blocker.args == [server.id]
+
+        server._state = ServerState.RUNNING  # pylint: disable=protected-access
+        page.refresh()
+        assert not page.update_version_button.isEnabled()
+        assert page.update_version_button.toolTip() == "Stop the server to update it"
+
+        server._state = ServerState.STOPPED  # pylint: disable=protected-access
+        sm._operations[server.id] = sm.CHANGE_VERSION_OPERATION  # pylint: disable=protected-access
+        try:
+            events.busy_changed.emit(server.id)
+            assert page.update_version_button.toolTip() == "Updating version…"
+            assert not page.header.start_button.isEnabled()
+        finally:
+            sm._operations.clear()  # pylint: disable=protected-access
+
+        server.config.version = "1.21.5"  # updated: the page shows the new version
+        events.server_updated.emit(server.id)
+        assert page.version_edit.text() == "1.21.5"
+    finally:
+        page.dispose()
+
+
 def test_page_title_follows_renames(qtbot, server, events):
     page = open_page(qtbot, ServerBackupsPage(server, events, backups=lambda _s: []))
     try:

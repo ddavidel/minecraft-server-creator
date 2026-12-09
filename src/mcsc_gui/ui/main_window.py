@@ -51,6 +51,7 @@ from mcsc_gui.ui.dialogs.update_app import (
     safe_check_for_updates,
     safe_latest_version,
 )
+from mcsc_gui.ui.dialogs.update_version import UpdateVersionDialog
 from mcsc_gui.ui.dialogs.whats_new import WhatsNewDialog, mark_seen, startup_notes
 from mcsc_gui.ui.navigator import (
     BACKUPS,
@@ -211,6 +212,7 @@ class MainWindow(QMainWindow):
         self.dashboard.edit_server.connect(
             lambda server_id: self.navigator.to_section(server_id, SERVER_SETTINGS))
         self.dashboard.clone_server.connect(self._clone_from_dashboard)
+        self.dashboard.update_server_version.connect(self._update_version_from_dashboard)
         self.dashboard.delete_server.connect(self._delete_from_dashboard)
         self.sidebar.dashboard_clicked.connect(self.navigator.to_dashboard)
         self.sidebar.section_clicked.connect(self.navigator.to_section)
@@ -309,6 +311,8 @@ class MainWindow(QMainWindow):
             page.delete_requested.connect(lambda _id, s=server: self.open_delete_dialog(s))
             page.clone_requested.connect(
                 lambda _id, s=server: self.open_clone_dialog(s, open_copy=True))
+            page.update_version_requested.connect(
+                lambda _id, s=server: self.open_update_version_dialog(s))
             page.title_changed.connect(self._set_title)
             return page
         if route.kind == EDITOR:
@@ -361,8 +365,18 @@ class MainWindow(QMainWindow):
         if self._shutting_down:
             return
         dialog = CreateServerDialog(self)
-        dialog.created.connect(self.navigator.to_dashboard)
+        dialog.created.connect(lambda server_id: self._on_server_created(server_id,
+                                                                         dialog.start_now))
         self.open_dialog(dialog)
+
+    def _on_server_created(self, server_id: str, start: bool) -> None:
+        """Back to the dashboard, or start the new server and follow its install in the console."""
+        server = sm.find_server(server_id) if start else None
+        if server is None:
+            self.navigator.to_dashboard()
+            return
+        self.navigator.to_section(server_id, CONSOLE)
+        run_task(sm.start_server(server))
 
     def open_import_dialog(self) -> None:
         if self._shutting_down:
@@ -391,6 +405,25 @@ class MainWindow(QMainWindow):
         self.events.server_removed.connect(removed)
         dialog.closed.connect(lambda: self.events.server_removed.disconnect(removed))
         self.open_dialog(dialog)
+
+    def open_update_version_dialog(self, server) -> None:
+        """Update ``server`` to another version (closed if the server is deleted meanwhile)."""
+        if self._shutting_down:
+            return
+        dialog = UpdateVersionDialog(self, server)
+
+        def removed(server_id: str) -> None:
+            if server_id == server.id and not dialog.busy:
+                dialog.reject()
+
+        self.events.server_removed.connect(removed)
+        dialog.closed.connect(lambda: self.events.server_removed.disconnect(removed))
+        self.open_dialog(dialog)
+
+    def _update_version_from_dashboard(self, server_id: str) -> None:
+        server = sm.find_server(server_id)
+        if server is not None:
+            self.open_update_version_dialog(server)
 
     def _clone_from_dashboard(self, server_id: str) -> None:
         server = sm.find_server(server_id)

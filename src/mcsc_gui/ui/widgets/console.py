@@ -6,6 +6,8 @@ Server console: read-only log view + command input with history (FR-012).
   in one call;
 * it scrolls to the bottom only if the user was already at the bottom;
 * ``[INFO]``/``WARN``/``ERROR`` levels are colored by a syntax highlighter;
+* lines written by MCSC itself (``[MCSC] …``: installation progress, Java
+  changes) have their own color;
 * ANSI color codes of the output (Paper, plugins) become text colors;
 * the input remembers the sent commands (Up/Down).
 """
@@ -21,6 +23,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPlainTextEdit, QVBoxLayout, QWidget
 
+from mcsc import LOG_PREFIX
+
 from mcsc_gui.core import ansi
 from mcsc_gui.core.translations import translate as _
 from mcsc_gui.ui.theme.tokens import TOKENS
@@ -32,6 +36,12 @@ _ERROR = re.compile(r"\b(ERROR|SEVERE|FATAL|Exception)\b|^\s+at |\bCaused by\b")
 _WARN = re.compile(r"\bWARN(ING)?\b")
 _INFO = re.compile(r"\bINFO\b")
 _TIME = re.compile(r"^\[\d{2}:\d{2}:\d{2}[^\]]*\]")
+_MCSC_ERROR = re.compile(r"\b(failed|error)\b", re.I)
+
+
+def is_mcsc_line(text: str) -> bool:
+    """True for a console line written by MCSC (pymcsc), not by the server."""
+    return text.startswith(LOG_PREFIX)
 
 
 class LogHighlighter(QSyntaxHighlighter):
@@ -48,8 +58,22 @@ class LogHighlighter(QSyntaxHighlighter):
         self._info.setForeground(QColor(p.accent))
         self._time = QTextCharFormat()
         self._time.setForeground(QColor(p.text_muted))
+        self._mcsc = QTextCharFormat()
+        self._mcsc.setForeground(QColor(p.info))
+        self._mcsc_prefix = QTextCharFormat(self._mcsc)
+        self._mcsc_prefix.setFontWeight(QFont.Weight.Bold)
+        self._mcsc_error = QTextCharFormat(self._mcsc_prefix)
+        self._mcsc_error.setForeground(QColor(p.danger_hover))
 
     def highlightBlock(self, text: str) -> None:  # noqa: N802 - Qt API
+        if is_mcsc_line(text):
+            if _MCSC_ERROR.search(text):
+                self.setFormat(0, len(text), self._error)
+                self.setFormat(0, len(LOG_PREFIX), self._mcsc_error)
+                return
+            self.setFormat(0, len(text), self._mcsc)
+            self.setFormat(0, len(LOG_PREFIX), self._mcsc_prefix)
+            return
         if _ERROR.search(text):
             self.setFormat(0, len(text), self._error)
             return
