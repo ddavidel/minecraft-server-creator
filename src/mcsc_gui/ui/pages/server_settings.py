@@ -6,9 +6,9 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, \
-    QLineEdit, QVBoxLayout, QWidget
+    QLineEdit, QScrollArea, QVBoxLayout, QWidget
 
 from mcsc import JAVA_AUTO, IncompatibleJavaError, MinecraftServer, suggested_ram_gb, \
     total_ram_gb
@@ -41,6 +41,21 @@ def pick_java_executable(parent: QWidget, current: str) -> str | None:
     return path or None
 
 
+class _WheelGuard(QObject):
+    """Lets the wheel scroll the page, instead of changing the fields it passes over."""
+
+    def guard(self, widget: QWidget) -> None:
+        # Not WheelFocus (the combo box default): the wheel would focus the field
+        widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        widget.installEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt API
+        if event.type() == QEvent.Type.Wheel and not watched.hasFocus():
+            event.ignore()  # goes on to the scroll area
+            return True
+        return super().eventFilter(watched, event)
+
+
 class ServerSettingsPage(ServerPage):
     section = SERVER_SETTINGS
 
@@ -56,7 +71,9 @@ class ServerSettingsPage(ServerPage):
         config = server.config
         s = TOKENS.spacing
 
-        grid = QGridLayout()
+        content = QWidget()
+        grid = QGridLayout(content)
+        grid.setContentsMargins(0, 0, s.sm, 0)  # gap before the scrollbar
         grid.setSpacing(s.lg)
         grid.setColumnStretch(0, 3)
         grid.setColumnStretch(1, 2)
@@ -179,8 +196,15 @@ class ServerSettingsPage(ServerPage):
         side.addStretch(1)
         grid.addLayout(side, 0, 1)
 
-        self.body.addLayout(grid)
-        self.body.addStretch(1)
+        # The cards need more height than a small window has: scroll instead of
+        # squeezing the fields
+        self.content_scroll = QScrollArea()
+        self.content_scroll.setWidgetResizable(True)
+        self.content_scroll.setWidget(content)
+        self.body.addWidget(self.content_scroll, 1)
+        self._wheel_guard = _WheelGuard(self)
+        for widget in (self.ram.slider, self.auto_backup, self.java_mode):
+            self._wheel_guard.guard(widget)
         self.refresh()
 
     # ------------------------------------------------------------------ java
