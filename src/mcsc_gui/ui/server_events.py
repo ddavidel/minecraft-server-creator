@@ -41,6 +41,7 @@ class ServerEvents(QObject):
     server_updated = Signal(str)  # server_id (name / RAM / version changed)
     busy_changed = Signal(str)  # server_id (backup, restore, export... started or ended)
     backups_changed = Signal(str)  # server_id (backup created or deleted)
+    addons_changed = Signal(str)  # server_id (mods/plugins added or removed)
     players_changed = Signal(str, object)  # server_id, players.PlayerStatus
 
     def __init__(
@@ -67,6 +68,7 @@ class ServerEvents(QObject):
             sm.on_server_updated(self._on_server_updated)
             sm.on_server_busy_changed(self._on_busy_changed)
             sm.on_backups_changed(self._on_backups_changed)
+            sm.on_addons_changed(self._on_addons_changed)
         players.add_listener(self._on_players_changed)
 
     # ------------------------------------------------------------ listeners
@@ -128,6 +130,7 @@ class ServerEvents(QObject):
             sm.remove_callback(self._on_server_updated)
             sm.remove_callback(self._on_busy_changed)
             sm.remove_callback(self._on_backups_changed)
+            sm.remove_callback(self._on_addons_changed)
         players.remove_listener(self._on_players_changed)
 
     # --------------------------------------------------------------- output
@@ -161,6 +164,9 @@ class ServerEvents(QObject):
 
     def _on_backups_changed(self, server: MinecraftServer) -> None:
         self.backups_changed.emit(server.id)
+
+    def _on_addons_changed(self, server: MinecraftServer) -> None:
+        self.addons_changed.emit(server.id)
 
     def _on_players_changed(self, server_id: str, status: players.PlayerStatus) -> None:
         self.players_changed.emit(server_id, status)

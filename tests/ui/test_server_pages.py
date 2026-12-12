@@ -13,6 +13,7 @@ from mcsc_gui.core import server_manager as sm
 from mcsc_gui.core.server_prefs import ServerPrefs
 from mcsc_gui.ui.dialogs.restore_backup import RestoreBackupDialog
 from mcsc_gui.ui.navigator import (
+    ADDONS,
     BACKUPS,
     CONFIGURATION,
     CONSOLE,
@@ -134,7 +135,7 @@ def test_sidebar_switches_between_app_and_server_menu(qtbot, server):
     assert sidebar.server_name.text() == "Test"
     assert sidebar.section_buttons[BACKUPS].isChecked()
     assert not sidebar.section_buttons[SERVER].isChecked()
-    assert list(sidebar.section_buttons) == [SERVER, CONSOLE, CONFIGURATION, BACKUPS,
+    assert list(sidebar.section_buttons) == [SERVER, CONSOLE, CONFIGURATION, ADDONS, BACKUPS,
                                              SERVER_SETTINGS]
 
     with qtbot.waitSignal(sidebar.section_clicked) as blocker:
