@@ -9,10 +9,12 @@
       },
       "highlights": {
         "en": [
-          "Manage the mods of Forge and Fabric servers and the plugins of Paper servers from the new \"Mods\" / \"Plugins\" section: see what's installed, add .jar files (or drag them in) and remove them"
+          "Manage the mods of Forge and Fabric servers and the plugins of Paper servers from the new \"Mods\" / \"Plugins\" section: see what's installed, add .jar files (or drag them in) and remove them",
+          "Fixed the server settings: fields are no longer get squashed in small windows, the page now scrolls"
         ],
         "it": [
-          "Gestisci le mod dei server Forge e Fabric e i plugin dei server Paper dalla nuova sezione \"Mod\" / \"Plugin\": vedi cosa è installato, aggiungi file .jar (anche trascinandoli) e rimuovili"
+          "Gestisci le mod dei server Forge e Fabric e i plugin dei server Paper dalla nuova sezione \"Mod\" / \"Plugin\": vedi cosa è installato, aggiungi file .jar (anche trascinandoli) e rimuovili",
+          "Corrette le impostazioni del server: lo slider della RAM e gli altri campi non vengono più schiacciati nelle finestre piccole, ora la pagina scorre"
         ]
       }
     },

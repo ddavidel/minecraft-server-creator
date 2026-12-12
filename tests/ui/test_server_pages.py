@@ -4,7 +4,8 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from PySide6.QtCore import SIGNAL, Qt
+from PySide6.QtCore import SIGNAL, QPoint, QPointF, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QStackedWidget, QWidget
 
 from mcsc import Backup, BackupKind, ResourceUsage, ServerState, ServerType
@@ -354,6 +355,42 @@ def test_settings_page_keeps_ram_above_system_total(qtbot, server, events):
     try:
         assert page.ram.maximum() == 4096 and page.ram.value() == 4096
         assert not page.eula.isEnabled()
+    finally:
+        page.dispose()
+
+
+def test_settings_page_scrolls_instead_of_squeezing_the_fields(qtbot, server, events):
+    page = open_page(qtbot, ServerSettingsPage(server, events))
+    try:
+        page.resize(770, 560)  # about the room left by the smallest window
+        qtbot.wait(20)
+        for widget in (page.ram, page.ram.slider, page.name.widget, page.version_edit,
+                       page.auto_backup, page.java_mode):
+            assert widget.height() >= widget.minimumSizeHint().height()
+        assert page.content_scroll.verticalScrollBar().maximum() > 0
+    finally:
+        page.dispose()
+
+
+def test_settings_page_wheel_scrolls_without_changing_the_fields(qtbot, server, events):
+    page = open_page(qtbot, ServerSettingsPage(server, events))
+    try:
+        page.resize(770, 560)
+        qtbot.wait(20)
+        page.name.widget.setFocus()
+        bar = page.content_scroll.verticalScrollBar()
+        for widget, value in ((page.ram.slider, page.ram.value),
+                              (page.auto_backup, page.auto_backup.currentIndex),
+                              (page.java_mode, page.java_mode.currentIndex)):
+            bar.setValue(0)
+            page.content_scroll.ensureWidgetVisible(widget)
+            start, before = bar.value(), value()
+            delta = 120 if start else -120  # up if scrolled down to reach the field
+            center = widget.mapTo(page, widget.rect().center())
+            QTest.wheelEvent(page.windowHandle(), QPointF(center), QPoint(0, delta))
+            qtbot.wait(10)
+            assert value() == before
+            assert bar.value() != start
     finally:
         page.dispose()
 
