@@ -2,6 +2,21 @@
   "schema": 1,
   "releases": [
     {
+      "version": "3.4.0",
+      "title": {
+        "en": "Mods and plugins",
+        "it": "Mod e plugin"
+      },
+      "highlights": {
+        "en": [
+          "Manage the mods of Forge and Fabric servers and the plugins of Paper servers from the new \"Mods\" / \"Plugins\" section: see what's installed, add .jar files (or drag them in) and remove them"
+        ],
+        "it": [
+          "Gestisci le mod dei server Forge e Fabric e i plugin dei server Paper dalla nuova sezione \"Mod\" / \"Plugin\": vedi cosa è installato, aggiungi file .jar (anche trascinandoli) e rimuovili"
+        ]
+      }
+    },
+    {
       "version": "3.3.0",
       "date": "2026-11-29",
       "title": {

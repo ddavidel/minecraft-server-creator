@@ -10,8 +10,8 @@ started automatically when the app opens (``auto_start``).
 It must not import any UI toolkit: errors are reported through
 :func:`mcsc_gui.core.notifier.get_notifier` and registry changes through the
 ``on_server_added`` / ``on_server_removed`` / ``on_server_updated`` callbacks;
-backups through ``on_backups_changed`` and running operations (backup, restore, clone,
-export...) through ``on_server_busy_changed``.
+backups through ``on_backups_changed``, mods/plugins through ``on_addons_changed`` and
+running operations (backup, restore, clone, export...) through ``on_server_busy_changed``.
 Callbacks may run in the asyncio bridge thread.
 
 Backups, restore, export and import are done by pymcsc (archives in
@@ -24,6 +24,10 @@ runtimes shared in ``JAVA_DIR_PATH``) and the server files on the first start,
 in the ``INSTALLING`` state, writing the progress in the console. The app turns
 the pymcsc events (installation finished, Java switched to automatic, Java too
 old) into notifications and telemetry.
+
+Mods (Forge, Fabric) and plugins (Paper), called "addons" in the code, are
+``.jar`` files managed by pymcsc; the app runs the copies in a worker thread,
+marks the server busy meanwhile and adds telemetry.
 """
 
 from __future__ import annotations
@@ -41,6 +45,12 @@ from pathlib import Path
 from typing import Any
 
 from mcsc import (
+    Addon,
+    AddonError,
+    AddonExistsError,
+    AddonKind,
+    AddonNotFoundError,
+    AddonsNotSupportedError,
     ArchiveInfo,
     Backup,
     BackupError,
@@ -53,6 +63,7 @@ from mcsc import (
     IncompatibleBackupError,
     IncompatibleJavaError,
     InstallCancelledError,
+    InvalidAddonError,
     InstallError,
     InsufficientDiskSpaceError,
     InvalidArchiveError,
@@ -191,6 +202,9 @@ BACKUP_KIND_LABELS: dict[BackupKind, str] = {
 
 # Operation name of a version update (the same as pymcsc's)
 CHANGE_VERSION_OPERATION = "change version"
+# Operation names of the mods/plugins changes (the app's own)
+ADD_ADDONS_OPERATION = "add addons"
+REMOVE_ADDON_OPERATION = "remove addon"
 
 # What a busy server is doing (pymcsc operation names + the app's own)
 OPERATION_LABELS: dict[str, str] = {
@@ -201,6 +215,14 @@ OPERATION_LABELS: dict[str, str] = {
     "delete backup": "Deleting…",
     "clone": "Cloning…",
     CHANGE_VERSION_OPERATION: "Updating version…",
+    ADD_ADDONS_OPERATION: "Copying files…",
+    REMOVE_ADDON_OPERATION: "Deleting…",
+}
+
+# Name of the mods/plugins section of a server, by what the server loads
+ADDON_SECTION_TITLES: dict[AddonKind, str] = {
+    AddonKind.MOD: "Mods",
+    AddonKind.PLUGIN: "Plugins",
 }
 
 
@@ -220,6 +242,11 @@ _ERROR_FALLBACKS: dict[type[MCSCError], str] = {
 # attributes as placeholders ({required}, {found}): see error_message().
 ERROR_MESSAGES: tuple[tuple[type[MCSCError], str], ...] = (
     (ServerBusyError, "Wait until the current operation on this server is finished"),
+    (InvalidAddonError, "This file is not a valid .jar mod or plugin"),
+    (AddonExistsError, "A file with the same name is already installed"),
+    (AddonNotFoundError, "This file is not installed anymore"),
+    (AddonsNotSupportedError, "This server type doesn't support mods or plugins"),
+    (AddonError, "Can't change the mods or plugins of this server"),
     (EulaNotAcceptedError, "EULA not accepted"),
     (ServerNotInstalledError, NOT_INSTALLED_REASON),
     (ServerRunningError, "Can't do this while the server is running"),
@@ -254,6 +281,7 @@ _removed_callbacks: list[ServerCallback] = []
 _updated_callbacks: list[ServerCallback] = []
 _busy_callbacks: list[ServerCallback] = []
 _backups_callbacks: list[ServerCallback] = []
+_addons_callbacks: list[ServerCallback] = []
 
 # Operations started by the app, by server id ("backup", "restore", ...). pymcsc
 # marks a server busy only once its worker runs; this covers the whole call.
@@ -291,10 +319,15 @@ def on_backups_changed(callback: ServerCallback) -> None:
     _backups_callbacks.append(callback)
 
 
+def on_addons_changed(callback: ServerCallback) -> None:
+    """Call ``callback(server)`` after mods/plugins of the server are added or removed."""
+    _addons_callbacks.append(callback)
+
+
 def remove_callback(callback: ServerCallback) -> None:
     """Unregister ``callback`` from every registry event."""
     for callbacks in (_added_callbacks, _removed_callbacks, _updated_callbacks,
-                      _busy_callbacks, _backups_callbacks):
+                      _busy_callbacks, _backups_callbacks, _addons_callbacks):
         while callback in callbacks:
             callbacks.remove(callback)
 
@@ -1167,6 +1200,123 @@ async def clone_server(source: MinecraftServer, name: str, ram_gb: int,
     _fire(_added_callbacks, server)
     await _send_event("server_clone", {**telemetry_details(server), "source_uuid": source.id})
     return server
+
+
+# ------------------------------------------------------------ mods/plugins
+
+
+@dataclass
+class AddResult:
+    """Outcome of :func:`add_addons`, file by file."""
+
+    added: list[Addon] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)  # already installed, not replaced
+    failed: list[tuple[str, str]] = field(default_factory=list)  # (file name, translated error)
+
+
+def supports_addons(server: MinecraftServer) -> bool:
+    """True if the server type loads mods (Forge, Fabric) or plugins (Paper)."""
+    return server.supports_addons
+
+
+def addon_kind(server: MinecraftServer) -> AddonKind | None:
+    """What the server loads: mods, plugins or nothing (``None``, e.g. Vanilla)."""
+    return server.addon_kind if server.supports_addons else None
+
+
+def addons_title(server: MinecraftServer) -> str:
+    """Translated name of the server's mods/plugins section: "Mods" or "Plugins"."""
+    kind = addon_kind(server)
+    return _(ADDON_SECTION_TITLES[kind]) if kind is not None else ""
+
+
+def list_addons(server: MinecraftServer) -> list[Addon]:
+    """Installed mods/plugins of a server, by file name (``[]`` if unsupported or unreadable)."""
+    if not server.supports_addons:
+        return []
+    try:
+        return server.list_addons()
+    except OSError as e:
+        logger.warning(f"Can't list the addons of server {server.id}: {e}")
+        return []
+
+
+def addons_folder(server: MinecraftServer) -> Path:
+    """Folder of the server's mods/plugins (created, so it can be opened)."""
+    folder = server.addons_dir
+    if folder is None:
+        raise AddonsNotSupportedError(
+            f"{server.config.server_type.label} servers don't support mods or plugins")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def can_manage_addons(server: MinecraftServer) -> bool:
+    """True when mods/plugins can be added or removed (supported, stopped and idle server)."""
+    return (server.supports_addons and server.state is ServerState.STOPPED
+            and not is_busy(server))
+
+
+def addons_block_reason(server: MinecraftServer) -> str | None:
+    """Why mods/plugins can't be added or removed now (translated), ``None`` if they can."""
+    kind = addon_kind(server)
+    if kind is None:
+        return _("This server type doesn't support mods or plugins")
+    if is_busy(server):
+        return activity_label(server)
+    if server.state is not ServerState.STOPPED:
+        if kind is AddonKind.PLUGIN:
+            return _("Stop the server to change its plugins")
+        return _("Stop the server to change its mods")
+    return None
+
+
+def _addon_details(server: MinecraftServer, count: int) -> dict[str, Any]:
+    """Telemetry of a mods/plugins change: never the file names."""
+    return {**telemetry_details(server), "addon_kind": str(addon_kind(server)), "count": count}
+
+
+async def add_addons(server: MinecraftServer, paths: list[str | os.PathLike[str]], *,
+                     overwrite: Callable[[str], bool] = lambda _name: False) -> AddResult:
+    """Copy the ``.jar`` files ``paths`` into the server's mods/plugins folder.
+
+    Files are copied one at a time in a worker thread, with the server marked
+    busy. A file with the same name as an installed one is replaced only if
+    ``overwrite(file name)`` (called in the worker thread) is true, else it is
+    skipped. Invalid files are reported in :attr:`AddResult.failed` and don't
+    stop the others. Raises (nothing copied) if the server is running, busy or
+    doesn't support mods/plugins.
+    """
+    result = AddResult()
+    with _operation(server, ADD_ADDONS_OPERATION):
+        for path in paths:
+            name = Path(path).name
+            try:
+                addon = await asyncio.to_thread(server.add_addon, path,
+                                                overwrite=overwrite(name))
+            except AddonExistsError:
+                result.skipped.append(name)
+            except (ServerRunningError, ServerBusyError, AddonsNotSupportedError):
+                raise
+            except (AddonError, OSError) as e:
+                logger.warning(f"Can't add {name!r} to server {server.id}: {e}")
+                result.failed.append((name, error_message(e)))
+            else:
+                result.added.append(addon)
+    if result.added:
+        logger.info(f"Added {len(result.added)} addons to server {server.id}")
+        _fire(_addons_callbacks, server)
+        await _send_event("addon_added", _addon_details(server, len(result.added)))
+    return result
+
+
+async def remove_addon(server: MinecraftServer, filename: str) -> None:
+    """Delete a mod/plugin ``.jar`` (its data folder, if any, is kept)."""
+    with _operation(server, REMOVE_ADDON_OPERATION):
+        await asyncio.to_thread(server.remove_addon, filename)
+    logger.info(f"Removed addon {filename!r} from server {server.id}")
+    _fire(_addons_callbacks, server)
+    await _send_event("addon_removed", _addon_details(server, 1))
 
 
 # ----------------------------------------------------------- version update

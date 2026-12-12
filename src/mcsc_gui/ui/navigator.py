@@ -26,9 +26,10 @@ DASHBOARD = "dashboard"
 SERVER = "server"  # overview
 CONSOLE = "console"
 CONFIGURATION = "configuration"
+ADDONS = "addons"  # mods or plugins, only for the server types that load them
 BACKUPS = "backups"
 SERVER_SETTINGS = "server_settings"
-SERVER_SECTIONS = (SERVER, CONSOLE, CONFIGURATION, BACKUPS, SERVER_SETTINGS)
+SERVER_SECTIONS = (SERVER, CONSOLE, CONFIGURATION, ADDONS, BACKUPS, SERVER_SETTINGS)
 EDITOR = "editor"  # a config file, opened from the configuration section
 
 

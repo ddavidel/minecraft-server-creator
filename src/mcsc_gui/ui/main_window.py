@@ -54,6 +54,7 @@ from mcsc_gui.ui.dialogs.update_app import (
 from mcsc_gui.ui.dialogs.update_version import UpdateVersionDialog
 from mcsc_gui.ui.dialogs.whats_new import WhatsNewDialog, mark_seen, startup_notes
 from mcsc_gui.ui.navigator import (
+    ADDONS,
     BACKUPS,
     CONFIGURATION,
     CONSOLE,
@@ -66,6 +67,7 @@ from mcsc_gui.ui.navigator import (
     section_of,
 )
 from mcsc_gui.ui.pages.config_editor import ConfigEditorPage
+from mcsc_gui.ui.pages.server_addons import ServerAddonsPage
 from mcsc_gui.ui.pages.dashboard import DashboardPage
 from mcsc_gui.ui.pages.server_backups import ServerBackupsPage
 from mcsc_gui.ui.pages.server_base import ServerPage
@@ -89,6 +91,7 @@ SERVER_PAGES: dict[str, type[ServerPage]] = {
     SERVER: ServerOverviewPage,
     CONSOLE: ServerConsolePage,
     CONFIGURATION: ServerConfigurationPage,
+    ADDONS: ServerAddonsPage,
     BACKUPS: ServerBackupsPage,
     SERVER_SETTINGS: ServerSettingsPage,
 }
@@ -302,6 +305,10 @@ class MainWindow(QMainWindow):
         server = sm.find_server(route.args[0]) if route.args else None
         if server is None:
             self.toasts.error(_("Invalid server"))
+            return None
+        if route.kind == ADDONS and not sm.supports_addons(server):
+            # e.g. a route restored after a rebuild: Vanilla servers have no such section
+            QTimer.singleShot(0, lambda: self.navigator.to_server(server.id))
             return None
         page_class = SERVER_PAGES.get(route.kind)
         if page_class is not None:

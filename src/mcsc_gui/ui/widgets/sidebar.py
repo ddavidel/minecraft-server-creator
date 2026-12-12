@@ -23,7 +23,14 @@ from mcsc import MinecraftServer
 
 from mcsc_gui.core import server_manager as sm
 from mcsc_gui.core.translations import translate as _
-from mcsc_gui.ui.navigator import BACKUPS, CONFIGURATION, CONSOLE, SERVER, SERVER_SETTINGS
+from mcsc_gui.ui.navigator import (
+    ADDONS,
+    BACKUPS,
+    CONFIGURATION,
+    CONSOLE,
+    SERVER,
+    SERVER_SETTINGS,
+)
 from mcsc_gui.ui.theme.icons import icon
 from mcsc_gui.ui.theme.tokens import TOKENS
 from mcsc_gui.ui.widgets.card import Card
@@ -37,6 +44,7 @@ SERVER_NAV: tuple[tuple[str, str, str], ...] = (
     (SERVER, "Overview", "view-dashboard-outline"),
     (CONSOLE, "Console", "terminal"),
     (CONFIGURATION, "Configuration", "file-cog-outline"),
+    (ADDONS, "Mods", "puzzle-outline"),  # "Plugins" on Paper, hidden on Vanilla
     (BACKUPS, "Backups", "archive-outline"),
     (SERVER_SETTINGS, "Settings", "tune"),
 )
@@ -184,6 +192,11 @@ class Sidebar(QFrame):
         self.server = server
         self.section = section
         self._modes.setCurrentIndex(1)
+        addons = self.section_buttons[ADDONS]
+        addons.setVisible(sm.supports_addons(server))
+        if sm.supports_addons(server):
+            addons.setText(sm.addons_title(server))
+            addons.setAccessibleName(sm.addons_title(server))
         for sec, _text, icon_name in SERVER_NAV:
             btn = self.section_buttons[sec]
             active = sec == section
