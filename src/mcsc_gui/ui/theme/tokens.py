@@ -49,6 +49,8 @@ class Palette:
     warning_shadow: str = "#5c4320"
     warning_soft: str = "rgba(255, 170, 51, 38)"
     info: str = "#4fb3e8"
+    info_shadow: str = "#2d526b"
+    info_soft: str = "rgba(79, 179, 232, 34)"
     success: str = "#5bbf3a"
     dirt: str = "#9c6b3f"             # secondary decorative color
 

@@ -1,17 +1,29 @@
 import pytest
 
-from mcsc_gui.core import external_access, players, port_mapping, ports, stats_history, \
-    translations
+from mcsc_gui.core import activity, external_access, overview, players, port_mapping, \
+    ports, stats_history, translations
 from mcsc_gui.core import server_manager as sm
 
 
 @pytest.fixture(autouse=True, scope="session")
 def _no_stats_database():
-    """Tests never write the user's stats history (server_manager configures it on import)."""
-    previous = stats_history.get_store()
+    """Tests never write the user's stats history and activity (server_manager configures
+    them on import)."""
+    previous, previous_activity = stats_history.get_store(), activity.get_store()
     stats_history.configure(None)
+    activity.configure(None)
     yield
     stats_history.configure(previous)
+    activity.configure(previous_activity)
+
+
+@pytest.fixture(autouse=True)
+def _forget_runs():
+    yield
+    overview.forget()
+    sm._quitting = False  # pylint: disable=protected-access
+    for state in (sm._old_crash_reports, sm._reached_running):  # pylint: disable=protected-access
+        state.clear()
 
 
 @pytest.fixture(autouse=True)

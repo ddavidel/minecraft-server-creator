@@ -5,7 +5,8 @@ Widgets pick a style through dynamic properties instead of ad-hoc stylesheets:
 
 * ``QPushButton[variant="primary" | "secondary" | "danger" | "ghost" | "icon" | "nav"]``
 * ``QLabel[role="display" | "headline" | "title" | "muted" | "caption" | "error"]``
-* ``QFrame[card="true"]`` and ``QFrame[card="raised"]``
+* ``QFrame[card="true"]``, ``QFrame[card="raised"]`` and ``QFrame[card="row"]``
+* ``QFrame[alert="danger" | "warning" | "info"]``
 
 Blocks (buttons, cards) get a thicker, darker bottom border: pressing a button
 shrinks it and moves the label down, so it looks pushed in.
@@ -112,6 +113,15 @@ QFrame[card="true"][clickable="true"]:focus {{
     border-color: {p.accent};
     border-bottom-color: {p.accent_shadow};
 }}
+QFrame[card="row"] {{
+    background: transparent; border: {bw}px solid transparent; border-radius: {r.control}px;
+}}
+QFrame[card="row"][clickable="true"]:hover {{ background: {p.surface_hover}; }}
+QFrame[card="row"][clickable="true"]:focus {{ border-color: {p.accent}; }}
+QFrame[alert] {{ border-radius: {r.card}px; }}
+QFrame[alert="danger"] {{ background: {p.danger_soft}; border: {bw}px solid {p.danger_shadow}; }}
+QFrame[alert="warning"] {{ background: {p.warning_soft}; border: {bw}px solid {p.warning_shadow}; }}
+QFrame[alert="info"] {{ background: {p.info_soft}; border: {bw}px solid {p.info_shadow}; }}
 QFrame#Sidebar {{
     background: {p.surface};
     border-right: {bw}px solid {p.surface_sunken};
@@ -154,6 +164,8 @@ QPushButton:disabled {{
     border: {bw}px solid {p.surface_hover};
     border-bottom: {bev}px solid {p.surface_hover};
 }}
+QPushButton[compact="true"] {{ min-height: {h - bw - bev - s.sm}px; padding: 0 {s.md}px; }}
+QPushButton[compact="true"]:pressed {{ padding-top: {push}px; }}
 QPushButton[variant="primary"] {{
     background: {p.accent};
     border: {bw}px solid {p.accent};

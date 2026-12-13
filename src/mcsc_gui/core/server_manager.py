@@ -36,6 +36,7 @@ import asyncio
 import importlib.metadata
 import logging
 import os
+import sqlite3
 import string
 import threading
 import time
@@ -101,9 +102,11 @@ from mcsc.manager import VERSION_CHANGE_MARKER
 from mcsc.versions import minecraft_version, version_key
 
 from mcsc_gui.config import settings as mcssettings
-from mcsc_gui.core import external_access, players, port_mapping, ports, stats_history
+from mcsc_gui.core import activity, external_access, players, port_mapping, ports, \
+    stats_history
+from mcsc_gui.core.activity import ActivityKind
 from mcsc_gui.core.notifier import get_notifier, notify_warning
-from mcsc_gui.core.os_utils import local_ip_address
+from mcsc_gui.core.os_utils import folder_size, local_ip_address
 from mcsc_gui.core.port_mapping import MappingState, MappingStatus
 from mcsc_gui.core.ports import Endpoint, server_endpoint
 from mcsc_gui.core.server_prefs import ServerPrefs
@@ -111,6 +114,7 @@ from mcsc_gui.core.translations import translate as _
 from mcsc_gui.core.user_settings import (
     AUTO_BACKUP_POLICIES,
     DEFAULT_AUTO_BACKUP,
+    DEFAULT_BACKUP_REMINDER_DAYS,
     DEFAULT_BACKUP_RETENTION,
     UserSettings,
 )
@@ -141,6 +145,8 @@ prefs = ServerPrefs(mcssettings.SERVER_PREFS_PATH)
 
 # Stats history for the trend charts (the database is opened on first use)
 stats_history.configure(stats_history.StatsStore(mcssettings.STATS_DB_PATH))
+# What happened to the servers, for the Dashboard (opened on first use too)
+activity.configure(activity.ActivityStore(mcssettings.ACTIVITY_DB_PATH))
 
 # Options for the "Server Type" selects: {0: "Vanilla", 1: "Paper", 2: "Forge"}
 SERVER_TYPES: dict[int, str] = {int(t): t.label for t in ServerType}
@@ -179,6 +185,9 @@ AUTO_START_POLL = 0.5
 # Per-server preference: read the online players through the Query protocol and
 # keep enable-query/query.port on in server.properties (absent = on)
 PLAYER_TRACKING_PREF = "player_tracking"
+# Server prefs written by the app: when the server was started the first and the last time
+FIRST_STARTED_PREF = "first_started"
+LAST_STARTED_PREF = "last_started"
 # Per-server preference: open the port on the router while the server runs (absent = off)
 UPNP_PREF = "upnp"
 # External port the router gave a server when its own was refused: [server port, external].
@@ -555,6 +564,71 @@ async def _on_state_change(server: MinecraftServer, old: ServerState, new: Serve
         await send_event_async("server_stop", details=telemetry_details(server))
 
 
+# Exit codes of a process closed from outside together with its console or the OS session
+# (Ctrl+C, log off, shutdown): not a crash. Windows, then POSIX signals and their shell form.
+_INTERRUPTED_CODES = frozenset({0xC000013A, -2, -15, 130, 143})
+CRASH_REPORTS_DIR = "crash-reports"
+
+# Server id -> the crash reports it already had when its process was started
+_old_crash_reports: dict[str, set[str]] = {}
+_reached_running: set[str] = set()  # servers whose current run got past the startup
+_quitting = False
+
+
+def begin_quit() -> None:
+    """The app (or the OS session) is closing: from now on a server that ends is no crash."""
+    global _quitting  # pylint: disable=global-statement
+    _quitting = True
+
+
+def _crash_reports(server: MinecraftServer) -> set[str]:
+    try:
+        return set(os.listdir(server.server_dir / CRASH_REPORTS_DIR))
+    except OSError:  # no crash so far
+        return set()
+
+
+def is_crash(server: MinecraftServer, old: ServerState) -> bool:
+    """True if the server, just ``STOPPED`` after ``old``, crashed.
+
+    Nobody asked it to stop, and it exited with an error or saved a crash report:
+    Minecraft often saves the report and then exits with code 0. Call it in a state
+    listener that is not a coroutine: a restart clears the exit code.
+    """
+    if _quitting or ServerState(old) not in (ServerState.STARTING, ServerState.RUNNING):
+        return False
+    diagnosis = server.exit_diagnosis
+    if diagnosis is not None and diagnosis.restarted:
+        return False
+    code = server.returncode
+    if code is None or code in _INTERRUPTED_CODES:  # None: the process never started
+        return False
+    return code != 0 or bool(_crash_reports(server) - _old_crash_reports.get(server.id, set()))
+
+
+def _track_run(server: MinecraftServer, old: ServerState, new: ServerState) -> None:
+    """State listener: activity log, last use of the server and crashes.
+
+    Not a coroutine on purpose, see :func:`is_crash`.
+    """
+    if new is ServerState.STARTING:
+        _old_crash_reports[server.id] = _crash_reports(server)
+    elif new is ServerState.RUNNING:
+        _reached_running.add(server.id)
+        _remember_use(server)
+        activity.record(ActivityKind.SERVER_STARTED, server)
+    elif new is ServerState.STOPPED:
+        ran = server.id in _reached_running
+        _reached_running.discard(server.id)
+        if is_crash(server, old):
+            logger.warning(f"Server {server.id} crashed (exit code {server.returncode})")
+            activity.record(ActivityKind.SERVER_CRASHED, server, str(server.returncode))
+            if server.exit_diagnosis is None:  # else the Java problem was already reported
+                get_notifier().error(_("Server '{name}' crashed", name=server.name))
+        elif ran:
+            activity.record(ActivityKind.SERVER_STOPPED, server)
+
+
 def _sync_router_port(server: MinecraftServer, _old: ServerState, new: ServerState) -> None:
     """State listener: the port is open on the router only in ``RUNNING``.
 
@@ -626,14 +700,22 @@ manager.java.add_install_listener(_on_java_installed)
 
 
 def _on_output(server: MinecraftServer, line: str) -> None:
-    """Output listener: a player joined or left, read the players again now."""
-    if players.is_join_leave_line(line):
-        players.poke(server.id)
+    """Output listener: a player joined or left, log it and read the players again now."""
+    event = players.parse_join_leave(line)
+    if event is None:
+        return
+    players.poke(server.id)
+    name, joined = event
+    if joined:
+        activity.record(ActivityKind.PLAYER_JOINED, server, name)
+    elif server.state is ServerState.RUNNING:  # a server that stops sends everybody away
+        activity.record(ActivityKind.PLAYER_LEFT, server, name)
 
 
 def _attach(server: MinecraftServer) -> MinecraftServer:
     """Register the app listeners on a server (once)."""
     if server.id not in _attached:
+        server.add_state_listener(_track_run)
         server.add_state_listener(_sync_router_port)
         server.add_state_listener(_on_state_change)
         server.add_output_listener(_on_output)
@@ -644,7 +726,8 @@ def _attach(server: MinecraftServer) -> MinecraftServer:
 
 def _detach(server: MinecraftServer) -> None:
     _attached.discard(server.id)
-    for remove, listener in ((server.remove_state_listener, _sync_router_port),
+    for remove, listener in ((server.remove_state_listener, _track_run),
+                             (server.remove_state_listener, _sync_router_port),
                              (server.remove_state_listener, _on_state_change),
                              (server.remove_output_listener, _on_output),
                              (server.remove_event_listener, _on_server_event)):
@@ -751,6 +834,7 @@ async def create_server(
         port=port,
     )
     _attach(server)
+    activity.record(ActivityKind.SERVER_CREATED, server)
     _fire(_added_callbacks, server)
     await send_event_async("server_create", details=telemetry_details(server))
     return server
@@ -801,6 +885,8 @@ async def delete_server(server: MinecraftServer, delete_files: bool,
     port_mapping.request_close(server.id)  # already closed: it's stopped
     external_access.forget_check(server.id)
     _run_endpoints.pop(server.id, None)
+    _old_crash_reports.pop(server.id, None)
+    activity.record_deleted(server)
     store = stats_history.get_store()
     if store is not None:
         try:
@@ -937,6 +1023,15 @@ def backup_retention() -> int:
         return DEFAULT_BACKUP_RETENTION
 
 
+def backup_reminder_days(settings: dict[str, Any] | None = None) -> int:
+    """Age in days of a backup that the Dashboard reports as old (0 = never)."""
+    settings = _settings() if settings is None else settings
+    try:
+        return max(0, int(settings.get("backup_reminder_days", DEFAULT_BACKUP_REMINDER_DAYS)))
+    except (TypeError, ValueError):
+        return DEFAULT_BACKUP_REMINDER_DAYS
+
+
 def server_backup_policy(server: MinecraftServer) -> str:
     """The server's own policy: "default" (follow the app) or an override."""
     value = prefs.get(server.id, "auto_backup", DEFAULT_POLICY)
@@ -957,6 +1052,50 @@ def effective_backup_policy(server: MinecraftServer) -> str:
 
 
 # ---------------------------------------------------------- auto start
+
+
+@dataclass(frozen=True)
+class UseTimes:
+    """When a server was started the first and the last time (unix time, ``None``: never)."""
+
+    first: int | None = None
+    last: int | None = None
+
+
+def use_times(server: MinecraftServer) -> UseTimes:
+    first, last = prefs.get(server.id, FIRST_STARTED_PREF), prefs.get(server.id, LAST_STARTED_PREF)
+    if not isinstance(first, int) or not isinstance(last, int):
+        return UseTimes()
+    return UseTimes(first, last)
+
+
+def _remember_use(server: MinecraftServer) -> None:
+    now = int(time.time())
+    try:
+        if use_times(server).first is None:
+            prefs.set(server.id, FIRST_STARTED_PREF, now)
+        prefs.set(server.id, LAST_STARTED_PREF, now)
+    except OSError as e:
+        logger.warning(f"Can't save the last use of server {server.id}: {e}")
+
+
+def recover_use_times() -> None:
+    """Servers used before the app remembered it: take the times from the stats history.
+    Blocking, never raises (call it at startup)."""
+    store = stats_history.get_store()
+    missing = [s for s in get_servers() if use_times(s).last is None]
+    if store is None or not missing:
+        return
+    try:
+        bounds = store.time_bounds()
+        for server in missing:
+            if server.id in bounds and use_times(server).last is None:
+                first, last = bounds[server.id]
+                prefs.set(server.id, FIRST_STARTED_PREF, first)
+                prefs.set(server.id, LAST_STARTED_PREF, last)
+                _fire(_updated_callbacks, server)
+    except (OSError, sqlite3.Error) as e:
+        logger.warning(f"Can't read the last use of the servers: {e}")
 
 
 def server_auto_start(server: MinecraftServer) -> bool:
@@ -1349,6 +1488,7 @@ async def backup_server(server: MinecraftServer, kind: BackupKind | str = Backup
     with _operation(server, "backup"):
         backup = await manager.backup_async(server, kind, progress=progress)
     logger.info(f"Backed up server {server.id} ({kind}): {backup.path.name}")
+    activity.record(ActivityKind.BACKUP_CREATED, server)
     _fire(_backups_callbacks, server)
     await _send_event("server_backup", {**telemetry_details(server), "kind": str(kind)})
     return backup
@@ -1360,6 +1500,7 @@ async def auto_backup(server: MinecraftServer) -> Backup | None:
         backup = await backup_server(server, BackupKind.AUTOMATIC)
     except Exception as e:  # pylint: disable=broad-exception-caught
         logger.warning(f"Automatic backup of server {server.id} failed: {e!r}")
+        activity.record(ActivityKind.BACKUP_FAILED, server)
         notify_warning(_("Automatic backup of server '{name}' failed: {error}",
                          name=server.name, error=error_message(e)))
         return None
@@ -1409,6 +1550,7 @@ async def restore_backup(server: MinecraftServer, backup: Backup | str | os.Path
     with _operation(server, "restore"):
         safety = await manager.restore_backup_async(server, backup, progress=progress)
     logger.info(f"Restored server {server.id}")
+    activity.record(ActivityKind.BACKUP_RESTORED, server)
     _fire(_updated_callbacks, server)  # the version may have changed
     _fire(_backups_callbacks, server)  # new "before restore" backup
     details = telemetry_details(server)
@@ -1454,6 +1596,7 @@ async def import_server(archive: str | os.PathLike[str], name: str, ram_gb: int,
         archive, name=name, ram_gb=int(ram_gb), accept_eula=accept_eula, progress=progress
     )
     _attach(server)
+    activity.record(ActivityKind.SERVER_CREATED, server)
     _fire(_added_callbacks, server)
     await _send_event("server_import", {**telemetry_details(server), "source": "archive"})
     return server
@@ -1472,6 +1615,7 @@ async def import_server_folder(folder: str | os.PathLike[str], server_type: int 
         accept_eula=accept_eula, jar=jar,
     )
     _attach(server)
+    activity.record(ActivityKind.SERVER_CREATED, server)
     _fire(_added_callbacks, server)
     await _send_event("server_import", {**telemetry_details(server), "source": "folder"})
     return server
@@ -1487,22 +1631,7 @@ def suggest_clone_name(server: MinecraftServer) -> str:
 
 def server_size(server: MinecraftServer) -> int:
     """Bytes in the server folder (what a clone copies). Blocking, never raises."""
-    total = 0
-    stack = [server.server_dir]
-    while stack:
-        try:
-            with os.scandir(stack.pop()) as entries:
-                for entry in entries:
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            stack.append(Path(entry.path))
-                        elif entry.is_file(follow_symlinks=False):
-                            total += entry.stat(follow_symlinks=False).st_size
-                    except OSError:
-                        continue
-        except OSError:
-            continue
-    return total
+    return folder_size(server.server_dir)
 
 
 def suggest_clone_port(source: MinecraftServer) -> int:
@@ -1549,6 +1678,7 @@ async def clone_server(source: MinecraftServer, name: str, ram_gb: int,
         logger.warning(f"Can't change the port of server {server.id}: {type(e).__name__}")
     logger.info(f"Cloned server {source.id} into {server.id}")
     _attach(server)
+    activity.record(ActivityKind.SERVER_CREATED, server)
     _fire(_added_callbacks, server)
     await _send_event("server_clone", {**telemetry_details(server), "source_uuid": source.id})
     return server
@@ -1807,6 +1937,7 @@ async def upgrade_server(server: MinecraftServer, version: str, *, backup: bool 
         if backup:
             _fire(_backups_callbacks, server)
     logger.info(f"Updated server {server.id} from {from_version} to {version}")
+    activity.record(ActivityKind.SERVER_UPDATED, server, version)
     await _send_event("server_update", {
         **telemetry_details(server),
         "from_version": from_version,

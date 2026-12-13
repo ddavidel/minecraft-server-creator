@@ -63,6 +63,7 @@ def _submit(bridge: AsyncBridge | None, make_coro: Callable[[], Coroutine[Any, A
 def emergency_stop(bridge: AsyncBridge | None, timeout: float | None = None) -> None:
     """Synchronously stop every active server; kill them if that's not possible. Their
     ports are closed on the router too (if it can't be done now, they expire)."""
+    sm.begin_quit()
     if sm.any_server_active():
         if timeout is None:
             timeout = mcssettings.SERVER_STOP_TIMEOUT + mcssettings.PORT_CLOSE_TIMEOUT + 5

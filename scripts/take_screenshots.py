@@ -18,6 +18,7 @@ import random
 import shutil
 import sys
 import tempfile
+import time
 from collections import deque
 from pathlib import Path
 
@@ -55,15 +56,21 @@ from mcsc import ResourceUsage, ServerConfig, ServerState, ServerType  # noqa: E
 
 from mcsc_gui import telemetry  # noqa: E402
 from mcsc_gui.config import settings as mcssettings  # noqa: E402
+from mcsc_gui.core import activity, overview, players, stats_history  # noqa: E402
 from mcsc_gui.core import server_manager as sm  # noqa: E402
+from mcsc_gui.core.activity import DAY, ActivityKind  # noqa: E402
+from mcsc_gui.core.stats_history import StatsSample  # noqa: E402
 
 assert Path(mcssettings.DATA_DIR_PATH) == DATA, "data folder not isolated"
 
 # Nothing leaves the machine: no telemetry, no version lists, no update check
-telemetry.TelemetryClient._send = lambda self, payload: True  # pylint: disable=protected-access
+telemetry.TelemetryClient._send = lambda self, payload, timeout=5: True  # pylint: disable=protected-access
 DEMO_VERSIONS = ["1.21.4", "1.21.3", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4"]
 sm.get_versions = lambda _type: list(DEMO_VERSIONS)
 sm.preload_versions = lambda: None
+# The demo servers are empty folders
+sm.server_size = lambda server: int(server.config.ram_gb * 0.52 * 1024 ** 3)
+overview.folder_size = lambda _path: int(6.2 * 1024 ** 3)
 
 from mcsc_gui.core.async_bridge import get_bridge  # noqa: E402
 from mcsc_gui.ui import tasks  # noqa: E402
@@ -188,6 +195,43 @@ def create_demo_servers() -> list:
     return servers
 
 
+def create_demo_history(servers: list) -> None:
+    """Stats of the last 6 hours, recent activity and last uses, for the Dashboard."""
+    now = time.time()
+    survival, creative, modded, minigames, snapshot = servers
+    cores = os.cpu_count() or 1
+    rng = random.Random(1)
+    store = stats_history.get_store()
+    # server, started and stopped (minutes ago), RAM and players at the beginning and end
+    runs = [(survival, 320, 0, 2500, 3600, 0, 3), (minigames, 150, 0, 2200, 2800, 1, 4),
+            (creative, 42, 28, 1900, 1950, 0, 0)]
+    for server, start, stop, ram_from, ram_to, players_from, players_to in runs:
+        for minute in range(start, stop, -1):
+            done = (start - minute) / (start - stop)
+            store.record(StatsSample(
+                server.id, int(now - minute * 60), round(players_from + (players_to - players_from) * done),
+                20, cores * (6 + 2 * math.sin(minute / 7) + rng.uniform(-1, 1)),
+                ram_from + (ram_to - ram_from) * done + rng.uniform(-30, 30)))
+    kinds = ActivityKind
+    for minutes, kind, server, detail in (
+            (1500, kinds.SERVER_STOPPED, survival, ""), (320, kinds.SERVER_STARTED, survival, ""),
+            (150, kinds.SERVER_STARTED, minigames, ""), (70, kinds.PLAYER_LEFT, survival, "Herobrine"),
+            (43, kinds.BACKUP_CREATED, creative, ""), (42, kinds.SERVER_STARTED, creative, ""),
+            (34, kinds.PLAYER_JOINED, survival, "Steve"), (28, kinds.SERVER_CRASHED, creative, "1"),
+            (2, kinds.PLAYER_JOINED, minigames, "Alex")):
+        activity.get_store().add(kind, server.id, server.name, detail, now - minutes * 60)
+    # The modded server was used for two weeks and never backed up
+    for server, first, last in ((survival, 3 * DAY, 320 * 60), (minigames, 3 * DAY, 150 * 60),
+                                (creative, 3 * DAY, 42 * 60), (modded, 14 * DAY, 5 * DAY),
+                                (snapshot, 6 * DAY, 6 * DAY)):
+        sm.prefs.set(server.id, sm.FIRST_STARTED_PREF, int(now - first))
+        sm.prefs.set(server.id, sm.LAST_STARTED_PREF, int(now - last))
+    for server, names in ((survival, ("Alice", "Bob", "Steve")),
+                          (minigames, ("Alex", "Carol", "Dave", "Erin"))):
+        players._publish(  # pylint: disable=protected-access
+            server.id, players.PlayerStatus(len(names), 20, names, source="query"))
+
+
 # ------------------------------------------------------------------- shots
 
 def main() -> int:
@@ -200,6 +244,7 @@ def main() -> int:
     app.setStyleSheet(build_stylesheet())
 
     servers = create_demo_servers()
+    create_demo_history(servers)
     bridge = get_bridge()
     bridge.start()
     events = ServerEvents()
@@ -220,7 +265,9 @@ def main() -> int:
         print(f"saved {path}")
 
     steps = [
-        (1500, lambda: shot("dashboard")),
+        (2500, lambda: shot("dashboard")),
+        (100, window.navigator.to_servers),
+        (1500, lambda: shot("servers")),
         (100, lambda: window.navigator.to_server(running.id)),
         (2500, lambda: shot("server")),
         (100, lambda: window.navigator.to_editor(running.id, "server.properties")),
@@ -228,7 +275,7 @@ def main() -> int:
         (100, window.navigator.to_servers),
         (800, window.open_create_dialog),
         (1500, lambda: shot("new-server")),
-        (100, app.quit),
+        (100, app.exit),  # not quit(): the window would ask to stop the demo servers
     ]
 
     def run(index: int = 0) -> None:

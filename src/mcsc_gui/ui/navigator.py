@@ -1,8 +1,8 @@
 """
 Page navigation inside the main window's ``QStackedWidget`` (FR-022).
 
-The Servers page is persistent; detail and editor pages are created on every
-navigation and destroyed when left (their ``dispose()`` is called first, then
+The root pages (Dashboard and Servers) are persistent; server and editor pages are
+created on every navigation and destroyed when left (their ``dispose()`` is called first, then
 ``deleteLater``). A page can block leaving (e.g. unsaved changes) by
 implementing ``can_leave() -> bool`` and ``confirm_leave(proceed)``.
 """
@@ -10,7 +10,7 @@ implementing ``can_leave() -> bool`` and ``confirm_leave(proceed)``.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 from PySide6.QtCore import QEasingCurve, QObject, QPropertyAnimation, Signal
@@ -21,7 +21,8 @@ from mcsc_gui.ui.theme.tokens import TOKENS
 
 logger = logging.getLogger(__name__)
 
-SERVERS = "servers"  # the list of servers, opened at app start
+DASHBOARD = "dashboard"  # what is going on, opened at app start
+SERVERS = "servers"  # the list of servers
 # Sections of a server page, in sidebar order (the sidebar becomes contextual on them)
 SERVER = "server"  # overview
 CONSOLE = "console"
@@ -54,18 +55,22 @@ PageFactory = Callable[[Route], QWidget | None]
 class Navigator(QObject):
     page_changed = Signal(str)  # route kind
 
-    def __init__(self, stack: QStackedWidget, servers_page: QWidget, factory: PageFactory,
-                 parent: QObject | None = None, *, animate: bool = True) -> None:
+    def __init__(self, stack: QStackedWidget, roots: Mapping[str, QWidget],
+                 factory: PageFactory, parent: QObject | None = None, *,
+                 animate: bool = True) -> None:
+        """``roots``: the persistent pages by route kind; the first one is opened."""
         super().__init__(parent)
         self._stack = stack
-        self._servers_page = servers_page
+        self._roots = dict(roots)
         self._factory = factory
         self._animate = animate
-        self._history: list[Route] = [Route(SERVERS)]
+        start = next(iter(self._roots))
+        self._history: list[Route] = [Route(start)]
         self._anim: QPropertyAnimation | None = None
-        if stack.indexOf(servers_page) < 0:
-            stack.addWidget(servers_page)
-        stack.setCurrentWidget(servers_page)
+        for page in self._roots.values():
+            if stack.indexOf(page) < 0:
+                stack.addWidget(page)
+        stack.setCurrentWidget(self._roots[start])
 
     # ------------------------------------------------------------ properties
 
@@ -87,6 +92,9 @@ class Navigator(QObject):
 
     # -------------------------------------------------------------- actions
 
+    def to_dashboard(self) -> None:
+        self._go(Route(DASHBOARD), mode="reset")
+
     def to_servers(self) -> None:
         self._go(Route(SERVERS), mode="reset")
 
@@ -95,7 +103,8 @@ class Navigator(QObject):
         self.to_section(server_id, SERVER)
 
     def to_section(self, server_id: str, section: str) -> None:
-        """Open a section of a server. Sections are siblings: "back" goes to the Servers page."""
+        """Open a section of a server. Sections are siblings: "back" goes to the root page
+        (Dashboard or Servers) the server was opened from."""
         if section not in SERVER_SECTIONS:
             raise ValueError(f"Unknown server section: {section!r}")
         self._go(Route(section, (server_id,)), mode="section")
@@ -110,18 +119,21 @@ class Navigator(QObject):
 
     def reload(self) -> None:
         """Recreate the current page (e.g. after the server was renamed)."""
-        if self.current_route.kind != SERVERS:
+        if self.current_route.kind not in self._roots:
             self._go(self.current_route, mode="replace", force=True)
 
     def dispose(self) -> None:
-        """Destroy the current page (if not the Servers page): the navigator is being replaced."""
+        """Destroy the current page (if not a root page): the navigator is being replaced."""
         if self._anim is not None:
             self._anim.stop()
         page = self.current_page
-        if page is not None and page is not self._servers_page:
+        if page is not None and not self._is_root(page):
             self._destroy(page)
 
     # ------------------------------------------------------------ internals
+
+    def _is_root(self, page: QWidget) -> bool:
+        return any(page is root for root in self._roots.values())
 
     def _go(self, route: Route, *, mode: str, force: bool = False) -> None:
         if route == self.current_route and not force:
@@ -136,32 +148,31 @@ class Navigator(QObject):
         self._navigate(route, mode)
 
     def _navigate(self, route: Route, mode: str) -> None:
-        if route.kind == SERVERS:
-            new_page: QWidget | None = self._servers_page
-        else:
+        new_page = self._roots.get(route.kind)
+        if new_page is None:
             new_page = self._factory(route)
             if new_page is None:  # e.g. the server doesn't exist anymore
                 logger.warning(f"Can't open {route}")
                 return
 
         if mode == "reset":
-            self._history = [Route(SERVERS)]
+            self._history = [route]
         elif mode == "back":
             self._history.pop()
         elif mode == "replace":
             self._history[-1] = route
         elif mode == "section":
-            self._history = [Route(SERVERS), route]
+            self._history = [self._history[0], route]
         else:
             self._history.append(route)
         if self._history[-1] != route:
             self._history.append(route)
 
         old_page = self.current_page
-        if new_page is not self._servers_page:
+        if not self._is_root(new_page):
             self._stack.addWidget(new_page)
         self._stack.setCurrentWidget(new_page)
-        if old_page is not self._servers_page and old_page is not new_page:
+        if not self._is_root(old_page) and old_page is not new_page:
             self._destroy(old_page)
         self._fade_in(new_page)
         self.page_changed.emit(route.kind)

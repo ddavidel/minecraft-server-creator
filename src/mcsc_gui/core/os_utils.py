@@ -26,6 +26,26 @@ def open_file_explorer(path: str | os.PathLike) -> None:
         logger.warning("Unsupported operating system")
 
 
+def folder_size(path: str | os.PathLike) -> int:
+    """Bytes of the files in a folder, subfolders included. Blocking, never raises."""
+    total = 0
+    stack = [os.fspath(path)]
+    while stack:
+        try:
+            with os.scandir(stack.pop()) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
 def _has_console() -> bool:
     import ctypes  # pylint: disable=import-outside-toplevel
 
