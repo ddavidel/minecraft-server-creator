@@ -6,6 +6,7 @@ MCSC is a user-friendly tool written in Python with a GUI that simplifies the pr
 > **Warning**: MCSC is still in development, thus it may not be completely error free.
 
 ## Features
+- **Dashboard**: The app opens on a page that shows what is going on: servers and players online, RAM and disk space used, CPU, RAM and players of all the servers over time, and the recent activity (also what happened while the window was closed). It tells you when a server crashed, the disk is almost full or a server you use has no recent backup (after 7 days, can be changed in the App Settings), and starts the last used server in one click. The activity is kept for 30 days in the app data folder and never leaves your PC.
 - **Create Multiple Servers**: Set up and manage multiple Minecraft servers from within the app.
 - **Start/Stop Servers**: Easily start and stop your Minecraft servers directly from the GUI.
 - **Automatic Java**: No need to install Java. Creating a server is instant: on its first start MCSC downloads the server files and the Java that Minecraft version needs (Eclipse Temurin, shared by all servers, in the app data folder under `java/`), with the progress in the console. Existing servers keep their Java as long as it works; if it's missing or too old they are moved to the automatic Java. Each server's Java (automatic, system or a custom path) can be changed in its settings.
@@ -16,13 +17,19 @@ MCSC is a user-friendly tool written in Python with a GUI that simplifies the pr
 - **Backups**: Back up a server with one click and restore it later (the current state is saved first). Backups can also be automatic, when a server starts or stops (app-wide or per server), keeping the latest ones. They are stored in the app data folder, under `backups/<server id>/`.
 - **Runs in the background**: Closing the window keeps the app and its servers running in the system tray; quit from the tray icon's menu (can be turned off in the App Settings).
 - **Start with Windows**: MCSC starts in the tray when you log in (on by default, can be changed in the App Settings or from Task Manager). On Linux it uses an autostart entry.
-- **Auto start servers**: Choose which servers start by themselves when the app opens (Server settings, or the dashboard context menu).
+- **Auto start servers**: Choose which servers start by themselves when the app opens (Server settings, or the context menu in the Servers page).
 - **Online players**: See how many players are online on each server card, and who they are on the server page. MCSC turns on the Minecraft Query protocol (`enable-query` and `query.port` in `server.properties`) at every start; turn off "Track online players" in the server settings to leave the file alone (only the player count is shown then).
-- **Stats history**: Online players, CPU and RAM are saved every minute while a server runs (for 30 days, in the app data folder) and shown as trend charts from the server page.
+- **Stats history**: Online players, CPU and RAM are saved every minute while a server runs (for 30 days, in the app data folder) and shown as trend charts from the server page and, for all the servers together, in the Dashboard.
+- **Play over the internet**: MCSC opens the port of the server on the router (UPnP), and the server page shows the public address to share and checks that the server can really be reached. Turn off "Open the port automatically" in the server settings to play only on your network: the page then shows the local address. It's on by default, except for servers with `online-mode=false`, which don't verify who joins. The port is open only while the server runs: MCSC checks with the router that it was closed, and if the app is killed or the PC is turned off the router closes it by itself within 5 minutes. Routers that can only open ports permanently are not used. If the router refuses the server's port (some providers give each customer only a slice of the ports) MCSC finds one it accepts and forwards it to the server: the address to share shows it, and stays the same.
+- **Several servers at once**: Every new or cloned server gets its own port. If a server starts while its port is taken, it moves to a free one and tells you the new address.
 - **Export and Import**: Export a server to a single `.zip` to move it to another PC, then import it there, or import an existing server folder made outside MCSC (it is copied, never moved).
-- **Update server version**: Move an existing server to a newer Minecraft version of the same type (Vanilla, Paper, Fabric, Forge) from the server settings or the dashboard context menu, keeping worlds, settings, players, plugins and mods. A backup is made first and the server is put back as it was if the update fails. Older versions (downgrade) can be chosen too, with a mandatory backup. Plugins and mods are not updated.
+- **Update server version**: Move an existing server to a newer Minecraft version of the same type (Vanilla, Paper, Fabric, Forge) from the server settings or the context menu in the Servers page, keeping worlds, settings, players, plugins and mods. A backup is made first and the server is put back as it was if the update fails. Older versions (downgrade) can be chosen too, with a mandatory backup. Plugins and mods are not updated.
 
 ## Screenshots
+| Servers |
+| --- |
+| ![Servers page](https://raw.githubusercontent.com/ddavidel/minecraft-server-creator/main/assets/screenshots/servers.png) |
+
 | Server console and resources | Config editor |
 | --- | --- |
 | ![Server detail page](https://raw.githubusercontent.com/ddavidel/minecraft-server-creator/main/assets/screenshots/server.png) | ![server.properties editor](https://raw.githubusercontent.com/ddavidel/minecraft-server-creator/main/assets/screenshots/editor.png) |
@@ -89,7 +96,19 @@ The Windows installer is built from this repository by GitHub Actions
 When it starts, MCSC sends an anonymous usage event to `mcscreator.altervista.org`. The event
 holds a random client ID generated on first run, the event name, a timestamp and the app
 version. It doesn't send personal data, server contents or files. It also checks PyPI for updates and downloads Minecraft server files when you create a
-server. Nothing else is sent to other networked systems unless you ask for it.
+server. Nothing else is sent to other networked systems unless you ask for it, except for what follows.
+
+"Play over the internet" uses these services. Only the check waits for your click: the others are
+used by default, unless "Open the port automatically" is off in the server settings:
+- [ipify](https://www.ipify.org/) receives a request from your public IP address, and returns
+  it, when you open the page of a server open to the internet, when you open the dialog (even
+  with the option off) or when a port is about to be opened on the router.
+- [mcstatus.io](https://mcstatus.io/) receives your public IP address and the port of the server
+  when you click "Check", and tries to connect to it.
+- Your router is asked to open and close the port when "Open the port automatically" is on.
+
+The usage event for this feature only holds the action and its result: never addresses, ports or
+the router model. Your public address is not written in the logs.
 
 ## Upcoming Features
 - **Support for more server types**: In the future updates, MCSC will support creating and managing many popular Minecraft server types.

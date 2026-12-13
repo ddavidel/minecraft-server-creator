@@ -1,4 +1,4 @@
-"""Dashboard card of a server: name, type/version, state, Start/Stop and a context menu."""
+"""Servers page card of a server: name, type/version, state, Start/Stop and a context menu."""
 
 from __future__ import annotations
 

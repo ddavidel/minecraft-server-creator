@@ -4,7 +4,8 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from PySide6.QtCore import SIGNAL, Qt
+from PySide6.QtCore import SIGNAL, QPoint, QPointF, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QStackedWidget, QWidget
 
 from mcsc import Backup, BackupKind, ResourceUsage, ServerState, ServerType
@@ -13,12 +14,14 @@ from mcsc_gui.core import server_manager as sm
 from mcsc_gui.core.server_prefs import ServerPrefs
 from mcsc_gui.ui.dialogs.restore_backup import RestoreBackupDialog
 from mcsc_gui.ui.navigator import (
+    ADDONS,
     BACKUPS,
     CONFIGURATION,
     CONSOLE,
     DASHBOARD,
     EDITOR,
     SERVER,
+    SERVERS,
     SERVER_SETTINGS,
     Navigator,
     Route,
@@ -75,24 +78,48 @@ def open_page(qtbot, page):
 def test_sections_are_siblings_and_the_editor_is_pushed(qtbot):
     stack = QStackedWidget()
     qtbot.addWidget(stack)
-    navigator = Navigator(stack, QWidget(), lambda route: QWidget(), animate=False)
+    navigator = Navigator(stack, {SERVERS: QWidget()}, lambda route: QWidget(), animate=False)
     navigator.to_server("s")
     navigator.to_section("s", BACKUPS)
     navigator.to_section("s", CONFIGURATION)
-    assert navigator.history == [Route(DASHBOARD), Route(CONFIGURATION, ("s",))]
+    assert navigator.history == [Route(SERVERS), Route(CONFIGURATION, ("s",))]
     navigator.to_editor("s", "server.properties")
     navigator.back()
     assert navigator.current_route == Route(CONFIGURATION, ("s",))
     navigator.back()
-    assert navigator.current_route == Route(DASHBOARD)
+    assert navigator.current_route == Route(SERVERS)
     with pytest.raises(ValueError):
         navigator.to_section("s", EDITOR)
+
+
+def test_back_goes_to_the_root_page_the_server_was_opened_from(qtbot):
+    stack = QStackedWidget()
+    qtbot.addWidget(stack)
+    dashboard, servers = QWidget(), QWidget()
+    navigator = Navigator(stack, {DASHBOARD: dashboard, SERVERS: servers},
+                          lambda route: QWidget(), animate=False)
+    assert navigator.current_page is dashboard and not navigator.can_go_back
+    navigator.to_server("s")
+    navigator.to_section("s", BACKUPS)
+    navigator.back()
+    assert navigator.current_page is dashboard
+
+    navigator.to_servers()
+    assert navigator.current_page is servers and not navigator.can_go_back
+    navigator.to_server("s")
+    navigator.back()
+    assert navigator.current_page is servers
+    navigator.reload()  # the root pages are never recreated
+    navigator.dispose()
+    assert navigator.current_page is servers
+    navigator.to_dashboard()
+    assert stack.count() == 2
 
 
 def test_section_of():
     assert section_of(Route(SERVER, ("s",))) == SERVER
     assert section_of(Route(EDITOR, ("s", "x"))) == CONFIGURATION
-    assert section_of(Route(DASHBOARD)) is None
+    assert section_of(Route(SERVERS)) is None
 
 
 def receivers(events: ServerEvents) -> int:
@@ -109,12 +136,12 @@ def test_switching_sections_50_times_leaves_no_listeners(qtbot, server, events):
              BACKUPS: lambda: ServerBackupsPage(server, events, backups=lambda _s: [])}
     stack = QStackedWidget()
     qtbot.addWidget(stack)
-    navigator = Navigator(stack, QWidget(), lambda route: pages[route.kind](), animate=False)
+    navigator = Navigator(stack, {SERVERS: QWidget()}, lambda route: pages[route.kind](), animate=False)
     baseline = receivers(events)
     for _ in range(50):
         for section in pages:
             navigator.to_section(server.id, section)
-        navigator.to_dashboard()
+        navigator.to_servers()
     qtbot.wait(10)
     gc.collect()
     assert receivers(events) == baseline
@@ -134,7 +161,7 @@ def test_sidebar_switches_between_app_and_server_menu(qtbot, server):
     assert sidebar.server_name.text() == "Test"
     assert sidebar.section_buttons[BACKUPS].isChecked()
     assert not sidebar.section_buttons[SERVER].isChecked()
-    assert list(sidebar.section_buttons) == [SERVER, CONSOLE, CONFIGURATION, BACKUPS,
+    assert list(sidebar.section_buttons) == [SERVER, CONSOLE, CONFIGURATION, ADDONS, BACKUPS,
                                              SERVER_SETTINGS]
 
     with qtbot.waitSignal(sidebar.section_clicked) as blocker:
@@ -357,6 +384,42 @@ def test_settings_page_keeps_ram_above_system_total(qtbot, server, events):
         page.dispose()
 
 
+def test_settings_page_scrolls_instead_of_squeezing_the_fields(qtbot, server, events):
+    page = open_page(qtbot, ServerSettingsPage(server, events))
+    try:
+        page.resize(770, 560)  # about the room left by the smallest window
+        qtbot.wait(20)
+        for widget in (page.ram, page.ram.slider, page.name.widget, page.version_edit,
+                       page.auto_backup, page.java_mode):
+            assert widget.height() >= widget.minimumSizeHint().height()
+        assert page.content_scroll.verticalScrollBar().maximum() > 0
+    finally:
+        page.dispose()
+
+
+def test_settings_page_wheel_scrolls_without_changing_the_fields(qtbot, server, events):
+    page = open_page(qtbot, ServerSettingsPage(server, events))
+    try:
+        page.resize(770, 560)
+        qtbot.wait(20)
+        page.name.widget.setFocus()
+        bar = page.content_scroll.verticalScrollBar()
+        for widget, value in ((page.ram.slider, page.ram.value),
+                              (page.auto_backup, page.auto_backup.currentIndex),
+                              (page.java_mode, page.java_mode.currentIndex)):
+            bar.setValue(0)
+            page.content_scroll.ensureWidgetVisible(widget)
+            start, before = bar.value(), value()
+            delta = 120 if start else -120  # up if scrolled down to reach the field
+            center = widget.mapTo(page, widget.rect().center())
+            QTest.wheelEvent(page.windowHandle(), QPointF(center), QPoint(0, delta))
+            qtbot.wait(10)
+            assert value() == before
+            assert bar.value() != start
+    finally:
+        page.dispose()
+
+
 def test_settings_page_export_and_delete(qtbot, bridge, server, events):
     page = open_page(qtbot, ServerSettingsPage(
         server, events, choose_export_path=lambda _p, _s: "out.zip"))
@@ -452,6 +515,18 @@ def test_main_window_sidebar_follows_server_pages(qtbot, bridge, tmp_path, make_
         window = MainWindow(events, bridge, native_title_bar=True)
         qtbot.addWidget(window)
         try:
+            # The app opens on the Dashboard
+            assert window.navigator.current_page is window.dashboard_page
+            assert window.title_bar.title_label.text() == "Dashboard"
+            assert window.sidebar.dashboard_button.isChecked()
+            assert not window.sidebar.servers_button.isChecked()
+
+            window.sidebar.servers_button.click()
+            assert window.navigator.current_page is window.servers_page
+            assert not window.sidebar.dashboard_button.isChecked()
+            assert window.title_bar.title_label.text() == "Servers"
+            assert window.sidebar.servers_button.text().strip() == "Servers"
+            assert window.sidebar.servers_button.isChecked()
             assert not window.sidebar.showing_server
             window.navigator.to_server(server.id)
             assert isinstance(window.navigator.current_page, ServerOverviewPage)
@@ -467,13 +542,13 @@ def test_main_window_sidebar_follows_server_pages(qtbot, bridge, tmp_path, make_
             assert window.sidebar.section_buttons[CONFIGURATION].isChecked()
 
             window.sidebar.back_button.click()
-            assert window.navigator.current_route == Route(DASHBOARD)
+            assert window.navigator.current_route == Route(SERVERS)
             assert not window.sidebar.showing_server
         finally:
             events.close()
 
 
-def test_main_window_dashboard_menu_and_clone(qtbot, bridge, tmp_path, make_server, prefs):
+def test_main_window_servers_page_menu_and_clone(qtbot, bridge, tmp_path, make_server, prefs):
     from mcsc import ServerManager  # pylint: disable=import-outside-toplevel
 
     from mcsc_gui.ui.dialogs.clone_server import CloneServerDialog  # pylint: disable=import-outside-toplevel
@@ -489,16 +564,16 @@ def test_main_window_dashboard_menu_and_clone(qtbot, bridge, tmp_path, make_serv
         window = MainWindow(events, bridge, native_title_bar=True)
         qtbot.addWidget(window)
         try:
-            window.dashboard.edit_server.emit(server.id)
+            window.servers_page.edit_server.emit(server.id)
             assert window.navigator.current_route == Route(SERVER_SETTINGS, (server.id,))
-            window.navigator.to_dashboard()
+            window.navigator.to_servers()
 
-            window.dashboard.delete_server.emit(server.id)
+            window.servers_page.delete_server.emit(server.id)
             dialogs = window.findChildren(DeleteServerDialog)
             assert len(dialogs) == 1 and dialogs[0].server is server
             dialogs[0].reject()
 
-            window.dashboard.clone_server.emit(server.id)
+            window.servers_page.clone_server.emit(server.id)
             dialogs = window.findChildren(CloneServerDialog)
             assert len(dialogs) == 1 and dialogs[0].server is server
             dialog = dialogs[0]
@@ -506,7 +581,7 @@ def test_main_window_dashboard_menu_and_clone(qtbot, bridge, tmp_path, make_serv
             with qtbot.waitSignal(dialog.closed, timeout=2000):
                 events.server_removed.emit(server.id)
 
-            window.dashboard.clone_server.emit("missing")  # ignored
+            window.servers_page.clone_server.emit("missing")  # ignored
         finally:
             events.close()
 
@@ -542,8 +617,15 @@ def test_main_window_switches_language_without_restart(qtbot, bridge, tmp_path, 
             assert isinstance(window.navigator.current_page, ServerBackupsPage)
             assert window.sidebar.section_buttons[BACKUPS].isChecked()
             assert window.title_bar.title_label.text() == "Test · Backup"
+            # "Back" still goes where the server was opened from
             window.navigator.back()
             assert window.navigator.current_route == Route(DASHBOARD)
+
+            window.navigator.to_servers()
+            window.apply_settings({"language": "en", "native_title_bar": True})
+            assert window.navigator.current_route == Route(SERVERS)
+            assert window.sidebar.servers_button.isChecked()
+            window.apply_settings({"language": "it", "native_title_bar": True})
 
             # Nothing changed: no rebuild
             sidebar = window.sidebar

@@ -85,15 +85,17 @@ def window():
 
 
 @step(1200)
-def dashboard():
-    shot("01_dashboard")
-    card = window().dashboard.cards["s1"]
+def servers():
+    shot("00_dashboard")
+    window().navigator.to_servers()
+    shot("01_servers")
+    card = window().servers_page.cards["s1"]
     card.start_button.click()
 
 
 @step(1500)
 def started():
-    shot("02_dashboard_running")
+    shot("02_servers_running")
     window().navigator.to_server("s1")
 
 

@@ -34,7 +34,8 @@ logger = logging.getLogger(__name__)
 
 def _busy() -> bool:
     """Something that must not be cut short by the OS shutting down."""
-    return sm.any_server_active() or sm.pending_backups() > 0 or sm.any_operation_running()
+    return (sm.any_server_active() or sm.pending_backups() > 0 or sm.any_operation_running()
+            or sm.ports_open())
 
 
 class SessionEndHandler(QObject):
@@ -48,6 +49,7 @@ class SessionEndHandler(QObject):
         app.aboutToQuit.connect(self.on_about_to_quit)
         events.state_changed.connect(self.refresh_block)
         events.busy_changed.connect(self.refresh_block)
+        events.port_mapping_changed.connect(self.refresh_block)
         # New native window (title bar changed) or new language: block again
         window.ui_rebuilt.connect(self.refresh_block)
 
@@ -71,7 +73,7 @@ class SessionEndHandler(QObject):
             self.blocker.release()
             return
         logger.warning("The session is ending: stopping the servers before the OS closes the app")
-        timeout = mcssettings.SERVER_STOP_TIMEOUT + 5
+        timeout = mcssettings.SERVER_STOP_TIMEOUT + mcssettings.PORT_CLOSE_TIMEOUT + 5
         if sm.pending_backups() > 0:
             timeout += BACKUP_CLOSE_TIMEOUT
         try:

@@ -54,6 +54,7 @@ from mcsc_gui.ui.dialogs.update_app import (
 from mcsc_gui.ui.dialogs.update_version import UpdateVersionDialog
 from mcsc_gui.ui.dialogs.whats_new import WhatsNewDialog, mark_seen, startup_notes
 from mcsc_gui.ui.navigator import (
+    ADDONS,
     BACKUPS,
     CONFIGURATION,
     CONSOLE,
@@ -61,18 +62,21 @@ from mcsc_gui.ui.navigator import (
     EDITOR,
     SERVER,
     SERVER_SETTINGS,
+    SERVERS,
     Navigator,
     Route,
     section_of,
 )
 from mcsc_gui.ui.pages.config_editor import ConfigEditorPage
 from mcsc_gui.ui.pages.dashboard import DashboardPage
+from mcsc_gui.ui.pages.server_addons import ServerAddonsPage
 from mcsc_gui.ui.pages.server_backups import ServerBackupsPage
 from mcsc_gui.ui.pages.server_base import ServerPage
 from mcsc_gui.ui.pages.server_configuration import ServerConfigurationPage
 from mcsc_gui.ui.pages.server_console import ServerConsolePage
 from mcsc_gui.ui.pages.server_overview import ServerOverviewPage
 from mcsc_gui.ui.pages.server_settings import ServerSettingsPage
+from mcsc_gui.ui.pages.servers import ServersPage
 from mcsc_gui.ui.server_events import ServerEvents
 from mcsc_gui.ui.tasks import run_blocking, run_task
 from mcsc_gui.ui.theme.tokens import TOKENS
@@ -89,6 +93,7 @@ SERVER_PAGES: dict[str, type[ServerPage]] = {
     SERVER: ServerOverviewPage,
     CONSOLE: ServerConsolePage,
     CONFIGURATION: ServerConfigurationPage,
+    ADDONS: ServerAddonsPage,
     BACKUPS: ServerBackupsPage,
     SERVER_SETTINGS: ServerSettingsPage,
 }
@@ -181,7 +186,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- shell
 
     def _build_shell(self) -> None:
-        """Sidebar, title bar, page stack and dashboard, with their texts translated now."""
+        """Sidebar, title bar, page stack and root pages, with their texts translated now."""
         root = self.centralWidget()
         shell = QWidget(root)
         shell.setObjectName("Shell")
@@ -202,19 +207,30 @@ class MainWindow(QMainWindow):
         content.addWidget(self.stack, 1)
         layout.addLayout(content, 1)
 
-        self.dashboard = DashboardPage(self.events)
-        self.navigator = Navigator(self.stack, self.dashboard, self._create_page, shell)
+        self.dashboard_page = DashboardPage(self.events)
+        self.servers_page = ServersPage(self.events)
+        self.navigator = Navigator(
+            self.stack, {DASHBOARD: self.dashboard_page, SERVERS: self.servers_page},
+            self._create_page, shell)
         self.navigator.page_changed.connect(self._on_page_changed)
 
-        self.dashboard.open_server.connect(self.navigator.to_server)
-        self.dashboard.new_server_requested.connect(self.open_create_dialog)
-        self.dashboard.import_server_requested.connect(self.open_import_dialog)
-        self.dashboard.edit_server.connect(
+        self.dashboard_page.section_requested.connect(self.navigator.to_section)
+        self.dashboard_page.servers_requested.connect(self.navigator.to_servers)
+        self.dashboard_page.new_server_requested.connect(self.open_create_dialog)
+        self.dashboard_page.import_server_requested.connect(self.open_import_dialog)
+        self.dashboard_page.stop_all_requested.connect(self.stop_all_servers)
+        self.dashboard_page.update_requested.connect(self.open_update_dialog)
+
+        self.servers_page.open_server.connect(self.navigator.to_server)
+        self.servers_page.new_server_requested.connect(self.open_create_dialog)
+        self.servers_page.import_server_requested.connect(self.open_import_dialog)
+        self.servers_page.edit_server.connect(
             lambda server_id: self.navigator.to_section(server_id, SERVER_SETTINGS))
-        self.dashboard.clone_server.connect(self._clone_from_dashboard)
-        self.dashboard.update_server_version.connect(self._update_version_from_dashboard)
-        self.dashboard.delete_server.connect(self._delete_from_dashboard)
+        self.servers_page.clone_server.connect(self._clone_from_servers_page)
+        self.servers_page.update_server_version.connect(self._update_version_from_servers_page)
+        self.servers_page.delete_server.connect(self._delete_from_servers_page)
         self.sidebar.dashboard_clicked.connect(self.navigator.to_dashboard)
+        self.sidebar.servers_clicked.connect(self.navigator.to_servers)
         self.sidebar.section_clicked.connect(self.navigator.to_section)
         self.sidebar.new_server_clicked.connect(self.open_create_dialog)
         self.sidebar.updates_clicked.connect(self.on_updates_clicked)
@@ -226,6 +242,7 @@ class MainWindow(QMainWindow):
         self.title_bar.set_maximized(self.isMaximized())
         if self._update_available:
             self.sidebar.set_update_available(True)
+            self.dashboard_page.set_update_available(True)
 
         self._root_layout.addWidget(shell)
         shell.lower()  # under the toasts, the size grip and any open dialog
@@ -245,17 +262,19 @@ class MainWindow(QMainWindow):
             self._rebuild_pending = True
             return
         self._rebuild_pending = False
-        route = self.navigator.current_route
+        route, history = self.navigator.current_route, self.navigator.history
         old_shell = self._shell
         self.navigator.dispose()
         old_shell.hide()
         self._root_layout.removeWidget(old_shell)
-        old_shell.deleteLater()  # the dashboard and the navigator with it
+        old_shell.deleteLater()  # the root pages and the navigator with it
         self._build_shell()
-        self._restore_route(route)
+        self._restore_route(route, history[0])
         self.ui_rebuilt.emit()
 
-    def _restore_route(self, route: Route) -> None:
+    def _restore_route(self, route: Route, root: Route) -> None:
+        if root.kind == SERVERS:
+            self.navigator.to_servers()
         section = section_of(route)
         if section is None or not route.args or sm.find_server(route.args[0]) is None:
             return
@@ -278,6 +297,8 @@ class MainWindow(QMainWindow):
             self._set_native_title_bar(native)
         if language_changed or title_bar_changed:
             self.rebuild_ui()
+        else:  # the days of the backup reminder may have changed
+            self.dashboard_page.refresh()
 
     def _set_native_title_bar(self, native: bool) -> None:
         self.native_title_bar = native
@@ -303,6 +324,10 @@ class MainWindow(QMainWindow):
         if server is None:
             self.toasts.error(_("Invalid server"))
             return None
+        if route.kind == ADDONS and not sm.supports_addons(server):
+            # e.g. a route restored after a rebuild: Vanilla servers have no such section
+            QTimer.singleShot(0, lambda: self.navigator.to_server(server.id))
+            return None
         page_class = SERVER_PAGES.get(route.kind)
         if page_class is not None:
             page = page_class(server, self.events)
@@ -327,15 +352,15 @@ class MainWindow(QMainWindow):
 
     def _set_title(self, title: str) -> None:
         self.title_bar.set_title(title)
-        dashboard = self.navigator.current_route.kind == DASHBOARD
-        self.setWindowTitle(APP_TITLE if dashboard else f"{title} — {APP_TITLE}")
+        on_root = not self.navigator.can_go_back
+        self.setWindowTitle(APP_TITLE if on_root else f"{title} — {APP_TITLE}")
 
     def _on_page_changed(self, kind: str) -> None:
         if self._rebuild_pending:
             # The page with unsaved changes was left: rebuild now (not inside the navigation)
             QTimer.singleShot(0, self._rebuild_if_pending)
         page = self.navigator.current_page
-        self._set_title(page.page_title() if hasattr(page, "page_title") else _("Dashboard"))
+        self._set_title(page.page_title() if hasattr(page, "page_title") else _("Servers"))
         self.title_bar.set_back_visible(self.navigator.can_go_back)
         route = self.navigator.current_route
         section = section_of(route)
@@ -344,7 +369,7 @@ class MainWindow(QMainWindow):
             self.sidebar.show_server(server, section)
         else:
             self.sidebar.show_app_menu()
-            self.sidebar.set_active("dashboard" if kind == DASHBOARD else None)
+            self.sidebar.set_active(kind)
 
     def _rebuild_if_pending(self) -> None:
         if self._rebuild_pending:
@@ -353,7 +378,7 @@ class MainWindow(QMainWindow):
     def _on_server_removed(self, server_id: str) -> None:
         route = self.navigator.current_route
         if section_of(route) and route.args and route.args[0] == server_id:
-            self.navigator.to_dashboard()
+            self.navigator.to_servers()
 
     # ----------------------------------------------------------- dialogs
 
@@ -370,10 +395,10 @@ class MainWindow(QMainWindow):
         self.open_dialog(dialog)
 
     def _on_server_created(self, server_id: str, start: bool) -> None:
-        """Back to the dashboard, or start the new server and follow its install in the console."""
+        """Back to the Servers page, or start the new server and follow its install."""
         server = sm.find_server(server_id) if start else None
         if server is None:
-            self.navigator.to_dashboard()
+            self.navigator.to_servers()
             return
         self.navigator.to_section(server_id, CONSOLE)
         run_task(sm.start_server(server))
@@ -387,7 +412,7 @@ class MainWindow(QMainWindow):
 
     def open_delete_dialog(self, server) -> None:
         dialog = DeleteServerDialog(self, server)
-        dialog.deleted.connect(lambda _id: self.navigator.to_dashboard())
+        dialog.deleted.connect(lambda _id: self.navigator.to_servers())
         self.open_dialog(dialog)
 
     def open_clone_dialog(self, server, *, open_copy: bool = False) -> None:
@@ -420,17 +445,17 @@ class MainWindow(QMainWindow):
         dialog.closed.connect(lambda: self.events.server_removed.disconnect(removed))
         self.open_dialog(dialog)
 
-    def _update_version_from_dashboard(self, server_id: str) -> None:
+    def _update_version_from_servers_page(self, server_id: str) -> None:
         server = sm.find_server(server_id)
         if server is not None:
             self.open_update_version_dialog(server)
 
-    def _clone_from_dashboard(self, server_id: str) -> None:
+    def _clone_from_servers_page(self, server_id: str) -> None:
         server = sm.find_server(server_id)
         if server is not None:
             self.open_clone_dialog(server)
 
-    def _delete_from_dashboard(self, server_id: str) -> None:
+    def _delete_from_servers_page(self, server_id: str) -> None:
         server = sm.find_server(server_id)
         if server is not None:
             self.open_delete_dialog(server)
@@ -562,6 +587,7 @@ class MainWindow(QMainWindow):
     def _set_update_available(self, available: bool, notify: bool = True) -> None:
         self._update_available = bool(available)
         self.sidebar.set_update_available(self._update_available)
+        self.dashboard_page.set_update_available(self._update_available)
         if available and notify:
             if self.tray is not None and not self.isVisible():
                 self.tray.notify(_("Update available"))
@@ -726,6 +752,7 @@ class MainWindow(QMainWindow):
         if self._shutting_down:
             return
         self._shutting_down = True
+        sm.begin_quit()
         self._update_on_exit = update
         logger.info("Shutting down the app...")
         if self.auto_start_future is not None:
@@ -733,10 +760,11 @@ class MainWindow(QMainWindow):
         # "On stop" automatic backups run after the servers stop: wait for them too
         backing_up = sm.pending_backups() > 0 or any(
             sm.effective_backup_policy(s) == "on_stop" for s in sm.manager.active_servers)
-        if sm.any_server_active() or backing_up:
+        if sm.any_server_active() or backing_up or sm.ports_open():
             self.open_dialog(ShutdownDialog(self, backing_up=backing_up))
         # Never wait forever: servers are killed after SERVER_STOP_TIMEOUT anyway
-        timeout = mcssettings.SERVER_STOP_TIMEOUT + TELEMETRY_CLOSE_TIMEOUT + 10
+        timeout = (mcssettings.SERVER_STOP_TIMEOUT + mcssettings.PORT_CLOSE_TIMEOUT
+                   + TELEMETRY_CLOSE_TIMEOUT + 10)
         if backing_up:
             timeout += BACKUP_CLOSE_TIMEOUT
         QTimer.singleShot(timeout * 1000, self._finish_quit)

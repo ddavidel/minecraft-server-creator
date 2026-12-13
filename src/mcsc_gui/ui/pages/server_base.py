@@ -1,5 +1,6 @@
 """
-Base of the server pages (overview, console, configuration, backups, settings).
+Base of the server pages (overview, console, configuration, mods/plugins, backups,
+settings).
 
 Every section has the same header (name, state, folder, Start/Stop) and listens
 to the app-wide :class:`ServerEvents` for its server only. Pages are created on
@@ -16,7 +17,14 @@ from mcsc import MinecraftServer
 from mcsc_gui.core import server_manager as sm
 from mcsc_gui.core.os_utils import open_file_explorer
 from mcsc_gui.core.translations import translate as _
-from mcsc_gui.ui.navigator import BACKUPS, CONFIGURATION, CONSOLE, SERVER, SERVER_SETTINGS
+from mcsc_gui.ui.navigator import (
+    ADDONS,
+    BACKUPS,
+    CONFIGURATION,
+    CONSOLE,
+    SERVER,
+    SERVER_SETTINGS,
+)
 from mcsc_gui.ui.server_events import ServerEvents
 from mcsc_gui.ui.tasks import run_task
 from mcsc_gui.ui.theme.tokens import TOKENS
@@ -27,6 +35,7 @@ SECTION_TITLES: dict[str, str] = {
     SERVER: "Overview",
     CONSOLE: "Console",
     CONFIGURATION: "Configuration",
+    ADDONS: "Mods",  # "Plugins" on Paper servers: see ServerAddonsPage.page_title
     BACKUPS: "Backups",
     SERVER_SETTINGS: "Settings",
 }
@@ -119,8 +128,10 @@ class ServerPage(QWidget):
         self._listen(events.server_updated, self._on_server_updated)
         self._listen(events.busy_changed, self._on_busy_changed)
         self._listen(events.backups_changed, self._on_backups_changed)
+        self._listen(events.addons_changed, self._on_addons_changed)
         self._listen(events.output_lines, self._on_output)
         self._listen(events.players_changed, self._on_players_changed)
+        self._listen(events.port_mapping_changed, self._on_port_mapping_changed)
 
     # ------------------------------------------------------------- lifecycle
 
@@ -164,8 +175,15 @@ class ServerPage(QWidget):
     def on_backups_changed(self) -> None:
         """A backup of the server was created or deleted."""
 
+    def on_addons_changed(self) -> None:
+        """Mods/plugins of the server were added or removed."""
+
     def on_players_changed(self, status) -> None:
         """New online players status of the server (:class:`players.PlayerStatus`)."""
+
+    def on_port_mapping_changed(self, status) -> None:
+        """The server's port was opened or closed on the router
+        (:class:`port_mapping.MappingStatus`)."""
 
     def on_dispose(self) -> None:
         """Release timers and other resources."""
@@ -190,6 +208,10 @@ class ServerPage(QWidget):
         if server_id == self.server.id:
             self.on_backups_changed()
 
+    def _on_addons_changed(self, server_id: str) -> None:
+        if server_id == self.server.id:
+            self.on_addons_changed()
+
     def _on_output(self, server_id: str, lines: list) -> None:
         if server_id == self.server.id:
             self.on_output(lines)
@@ -197,3 +219,7 @@ class ServerPage(QWidget):
     def _on_players_changed(self, server_id: str, status) -> None:
         if server_id == self.server.id:
             self.on_players_changed(status)
+
+    def _on_port_mapping_changed(self, server_id: str, status) -> None:
+        if server_id == self.server.id:
+            self.on_port_mapping_changed(status)

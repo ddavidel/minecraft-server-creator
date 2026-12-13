@@ -3,7 +3,7 @@ History of the server stats (online players, CPU, RAM, disk I/O) for the trend c
 
 Samples are stored in a small SQLite database (one row per running server every
 :data:`SAMPLE_INTERVAL` seconds) so the same store serves the per-server charts
-and, later, the Dashboard/Overview charts (aggregate CPU/RAM, players over time).
+and the Dashboard charts (all the servers summed, see :func:`overall_trend`).
 Rows older than :data:`RETENTION_DAYS` are pruned when the app starts.
 
 While a server is running a :class:`StatsRecorder` reads ``server.monitor.usage``
@@ -17,24 +17,26 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
+import math
 import sqlite3
-import threading
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from statistics import fmean
-from pathlib import Path
 
 from mcsc import MinecraftServer
 
 from mcsc_gui.core import players
+from mcsc_gui.core.sqlite_store import SqliteStore
 
 logger = logging.getLogger(__name__)
 
 SAMPLE_INTERVAL = 60.0  # seconds between two samples of a running server
 RETENTION_DAYS = 30
+# Samples arrive every 60-62 s: a shorter step would miss a server now and then and
+# show a dip that never happened
+TOTALS_STEP = int(2 * SAMPLE_INTERVAL)
+TREND_POINTS = 180  # points of a chart of all the servers
 DISK_STEP = 1.0  # seconds between two disk readings (pymcsc samples every second)
 
 SCHEMA = """
@@ -72,29 +74,13 @@ class StatsSample:
     disk_write_mb: float | None = None  # MB/s
 
 
-class StatsStore:
-    """SQLite store of :class:`StatsSample`. Thread-safe (one connection per call)."""
+class StatsStore(SqliteStore):
+    """SQLite store of :class:`StatsSample`."""
 
-    def __init__(self, path: str | os.PathLike[str]) -> None:
-        self.path = Path(path)
-        self._lock = threading.Lock()
-        self._ready = False
+    schema = SCHEMA
 
-    @contextmanager
-    def _connect(self) -> Iterator[sqlite3.Connection]:
-        with self._lock:
-            if not self._ready:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-            connection = sqlite3.connect(self.path, timeout=5)
-            try:
-                if not self._ready:
-                    connection.executescript(SCHEMA)
-                    _add_missing_columns(connection)
-                    self._ready = True
-                with connection:  # commit or rollback
-                    yield connection
-            finally:
-                connection.close()
+    def _upgrade(self, db: sqlite3.Connection) -> None:
+        _add_missing_columns(db)
 
     def record(self, sample: StatsSample) -> None:
         with self._connect() as db:
@@ -119,21 +105,32 @@ class StatsStore:
                ) -> list[tuple[int, int | None, float, float]]:
         """All servers summed per ``bucket`` seconds: ``(bucket start, players, cpu, ram)``.
 
-        Each server contributes its average in the bucket (for the Dashboard charts).
+        The servers are summed in steps of :data:`TOTALS_STEP` (each one with its
+        average in the step), then the steps are averaged: two servers that ran one
+        after the other in the same bucket are never added together.
         """
         until = time.time() if until is None else until
         bucket = max(1, int(bucket))
+        step = min(bucket, TOTALS_STEP)
         with self._connect() as db:
             rows = db.execute(
-                "SELECT b, SUM(p), SUM(c), SUM(r) FROM ("
-                "  SELECT (ts / ?) * ? AS b, server_id, AVG(players) AS p,"
-                "         AVG(cpu_percent) AS c, AVG(ram_mb) AS r"
-                "  FROM samples WHERE ts >= ? AND ts <= ? GROUP BY b, server_id"
+                "SELECT (s / ?) * ? AS b, AVG(p), AVG(c), AVG(r) FROM ("
+                "  SELECT s, SUM(p) AS p, SUM(c) AS c, SUM(r) AS r FROM ("
+                "    SELECT (ts / ?) * ? AS s, server_id, AVG(players) AS p,"
+                "           AVG(cpu_percent) AS c, AVG(ram_mb) AS r"
+                "    FROM samples WHERE ts >= ? AND ts <= ? GROUP BY s, server_id"
+                "  ) GROUP BY s"
                 ") GROUP BY b ORDER BY b",
-                (bucket, bucket, int(since), int(until)),
+                (bucket, bucket, step, step, int(since), int(until)),
             ).fetchall()
         return [(int(b), None if p is None else round(p), float(c), float(r))
                 for b, p, c, r in rows]
+
+    def time_bounds(self) -> dict[str, tuple[int, int]]:
+        """Time of the first and last sample of each server."""
+        with self._connect() as db:
+            return {row[0]: (row[1], row[2]) for row in db.execute(
+                "SELECT server_id, MIN(ts), MAX(ts) FROM samples GROUP BY server_id")}
 
     def prune(self, older_than: float) -> int:
         """Delete the samples before ``older_than``. Returns how many."""
@@ -151,6 +148,34 @@ def _add_missing_columns(db: sqlite3.Connection) -> None:
     for name, kind in ADDED_COLUMNS:
         if name not in existing:
             db.execute(f"ALTER TABLE samples ADD COLUMN {name} {kind}")
+
+
+@dataclass(frozen=True)
+class Trend:
+    """All servers summed over ``[start, end]``, one row every ``bucket`` seconds."""
+
+    start: int
+    end: int
+    bucket: int
+    rows: list[tuple[int, int | None, float, float]]  # see StatsStore.totals
+
+
+def bucket_for(period: int) -> int:
+    """Seconds per point of a chart over ``period`` seconds: a multiple of the step."""
+    return max(1, math.ceil(period / TREND_POINTS / TOTALS_STEP)) * TOTALS_STEP
+
+
+def overall_trend(period: int, now: float | None = None) -> Trend:
+    """History of all the servers over the last ``period`` seconds. Blocking.
+
+    The step in progress is left out: some servers may have no sample in it yet.
+    """
+    now = time.time() if now is None else now
+    bucket = bucket_for(period)
+    end = int(now) // TOTALS_STEP * TOTALS_STEP
+    start = int(now - period) // bucket * bucket
+    rows = [] if _store is None else _store.totals(start, bucket, until=end - 1)
+    return Trend(start, end, bucket, rows)
 
 
 def sample_now(server: MinecraftServer, now: float | None = None) -> StatsSample:

@@ -128,6 +128,14 @@ class AppSettingsDialog(OverlayDialog):
             _("Automatic backups kept per server. Manual backups are never deleted."))
         backups.addWidget(Field(_("Automatic backups to keep"), self.backup_retention), 1)
         self.body.addLayout(backups)
+        self.backup_reminder = QSpinBox()
+        self.backup_reminder.setRange(0, 365)
+        self.backup_reminder.lineEdit().setTextMargins(TOKENS.spacing.md, 0, 0, 0)
+        self.backup_reminder.setSpecialValueText(_("Never"))
+        self.backup_reminder.setValue(sm.backup_reminder_days(current))
+        self.backup_reminder.setToolTip(
+            _("The Dashboard reports the servers used after a backup older than this."))
+        self.body.addWidget(Field(_("Report backups older than (days)"), self.backup_reminder))
 
         self.shortcut_button = None
         if shortcuts.is_supported():
@@ -167,6 +175,7 @@ class AppSettingsDialog(OverlayDialog):
             "native_title_bar": self.native_title_bar.isChecked(),
             "auto_backup": self.auto_backup.currentData(),
             "backup_retention": self.backup_retention.value(),
+            "backup_reminder_days": self.backup_reminder.value(),
         }
         if self.start_with_os is not None:
             values["start_with_os"] = self.start_with_os.isChecked()

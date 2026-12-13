@@ -1,27 +1,30 @@
-"""Server settings: name, RAM, automatic backups, auto start and player tracking; Java;
+"""Server settings: name, RAM, automatic backups, auto start, player tracking and port on
+the router; Java;
 version update, export, clone and delete."""
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox, QFileDialog, QGridLayout, QHBoxLayout, \
-    QLineEdit, QVBoxLayout, QWidget
+    QLineEdit, QScrollArea, QVBoxLayout, QWidget
 
 from mcsc import JAVA_AUTO, IncompatibleJavaError, MinecraftServer, suggested_ram_gb, \
     total_ram_gb
 
-from mcsc_gui.core import players
+from mcsc_gui.core import players, port_mapping
 from mcsc_gui.core import server_manager as sm
 from mcsc_gui.core.translations import translate as _
 from mcsc_gui.ui import backup_actions
+from mcsc_gui.ui.dialogs.external_access import OfflineModeDialog
 from mcsc_gui.ui.dialogs.fields import Field, name_field, validate_name
 from mcsc_gui.ui.navigator import SERVER_SETTINGS
 from mcsc_gui.ui.pages.server_base import ServerPage
 from mcsc_gui.ui.server_events import ServerEvents
-from mcsc_gui.ui.tasks import run_blocking
+from mcsc_gui.ui.tasks import run_blocking, run_task
 from mcsc_gui.ui.theme.tokens import TOKENS
 from mcsc_gui.ui.widgets.card import Card
 from mcsc_gui.ui.widgets.common import button, icon_button, label, separator
@@ -41,6 +44,21 @@ def pick_java_executable(parent: QWidget, current: str) -> str | None:
     return path or None
 
 
+class _WheelGuard(QObject):
+    """Lets the wheel scroll the page, instead of changing the fields it passes over."""
+
+    def guard(self, widget: QWidget) -> None:
+        # Not WheelFocus (the combo box default): the wheel would focus the field
+        widget.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        widget.installEventFilter(self)
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt API
+        if event.type() == QEvent.Type.Wheel and not watched.hasFocus():
+            event.ignore()  # goes on to the scroll area
+            return True
+        return super().eventFilter(watched, event)
+
+
 class ServerSettingsPage(ServerPage):
     section = SERVER_SETTINGS
 
@@ -56,7 +74,9 @@ class ServerSettingsPage(ServerPage):
         config = server.config
         s = TOKENS.spacing
 
-        grid = QGridLayout()
+        content = QWidget()
+        grid = QGridLayout(content)
+        grid.setContentsMargins(0, 0, s.sm, 0)  # gap before the scrollbar
         grid.setSpacing(s.lg)
         grid.setColumnStretch(0, 3)
         grid.setColumnStretch(1, 2)
@@ -126,6 +146,20 @@ class ServerSettingsPage(ServerPage):
         self.tracking_note.hide()
         general.layout_.addWidget(self.tracking_note)
 
+        self.upnp = QCheckBox(_("Open the port automatically (UPnP)"))
+        self._saved_upnp = sm.upnp_enabled(server)
+        self.upnp.setChecked(self._saved_upnp)
+        self.upnp.setToolTip(_(
+            "MCSC opens the port on your router only while the server runs, and closes it when "
+            "it stops. If the app is killed or the PC is turned off, the router closes it by "
+            "itself within {minutes} minutes.", minutes=port_mapping.LEASE // 60))
+        self.upnp.clicked.connect(self._on_upnp_clicked)
+        general.layout_.addWidget(self.upnp)
+        general.layout_.addWidget(label(
+            _("When on, friends join from the internet and the server page shows the public "
+              "address. When off, only players on your network can join and it shows the local "
+              "address."), "caption", wrap=True))
+
         save_row = QHBoxLayout()
         save_row.addWidget(label(_("RAM changes apply at the next start."), "muted"), 1)
         self.save_button = button(_("Save"), "save", variant="primary")
@@ -179,8 +213,15 @@ class ServerSettingsPage(ServerPage):
         side.addStretch(1)
         grid.addLayout(side, 0, 1)
 
-        self.body.addLayout(grid)
-        self.body.addStretch(1)
+        # The cards need more height than a small window has: scroll instead of
+        # squeezing the fields
+        self.content_scroll = QScrollArea()
+        self.content_scroll.setWidgetResizable(True)
+        self.content_scroll.setWidget(content)
+        self.body.addWidget(self.content_scroll, 1)
+        self._wheel_guard = _WheelGuard(self)
+        for widget in (self.ram.slider, self.auto_backup, self.java_mode):
+            self._wheel_guard.guard(widget)
         self.refresh()
 
     # ------------------------------------------------------------------ java
@@ -331,6 +372,18 @@ class ServerSettingsPage(ServerPage):
         changed = self.player_tracking.isChecked() != applied
         self.tracking_note.setVisible(changed and self.server.is_active)
 
+    def _on_upnp_clicked(self, checked: bool) -> None:
+        if checked and not self._saved_upnp and sm.is_offline_mode(self.server):
+            self.upnp.setChecked(False)  # until confirmed
+            dialog = OfflineModeDialog(self)
+            dialog.accepted.connect(lambda: self.upnp.setChecked(True))
+            dialog.open()
+
+    async def _save(self, upnp: bool | None, *args) -> None:
+        await asyncio.to_thread(sm.update_server, self.server, *args)
+        if upnp is not None:
+            await sm.set_upnp(self.server, upnp)  # at once, also on a running server
+
     def save(self) -> None:
         error = validate_name(self.name.widget.text())
         self.name.set_error(error)
@@ -339,6 +392,7 @@ class ServerSettingsPage(ServerPage):
         policy = self.auto_backup.currentData()
         auto_start = self.auto_start.isChecked()
         tracking = self.player_tracking.isChecked()
+        upnp = self.upnp.isChecked()
         java_path = self.selected_java_path
         self.java_path_field.set_error(None)
         if not java_path:
@@ -349,6 +403,7 @@ class ServerSettingsPage(ServerPage):
             self._saved_policy = policy
             self._saved_auto_start = auto_start
             self._saved_player_tracking = tracking
+            self._saved_upnp = upnp
             self._refresh_java()
 
         def failed(error: Exception) -> None:
@@ -358,12 +413,15 @@ class ServerSettingsPage(ServerPage):
                 if field is not None:
                     field.set_error(sm.error_message(error))
 
-        run_blocking(
-            sm.update_server, self.server, self.name.widget.text(), self.ram.value(),
-            policy if policy != self._saved_policy else None,
-            auto_start if auto_start != self._saved_auto_start else None,
-            tracking if tracking != self._saved_player_tracking else None,
-            java_path if java_path != self.server.config.java_path else None,
+        run_task(
+            self._save(
+                upnp if upnp != self._saved_upnp else None,
+                self.name.widget.text(), self.ram.value(),
+                policy if policy != self._saved_policy else None,
+                auto_start if auto_start != self._saved_auto_start else None,
+                tracking if tracking != self._saved_player_tracking else None,
+                java_path if java_path != self.server.config.java_path else None,
+            ),
             progress=_("Saving settings of server '{name}'", name=self.server.name),
             success=_("Settings saved!"),
             disable=[self.save_button],

@@ -2,6 +2,27 @@
   "schema": 1,
   "releases": [
     {
+      "version": "3.4.0",
+      "title": {
+        "en": "Internet play, mods and plugins",
+        "it": "Gioco via internet, mod e plugin"
+      },
+      "highlights": {
+        "en": [
+          "New Dashboard with all your servers at a glance: alerts, resource usage, disk space and recent activity. The server list is now in the \"Servers\" page",
+          "Play with your friends over the internet: MCSC opens the port on your router while the server runs and shows the address to share. You can turn this off in the server settings",
+          "Manage mods (Forge, Fabric) and plugins (Paper) from the server page: add, drag in or remove .jar files",
+          "Fixed the server settings being squashed in small windows"
+        ],
+        "it": [
+          "Nuova Dashboard con tutti i tuoi server a colpo d'occhio: avvisi, consumo di risorse, spazio su disco e attività recente. L'elenco dei server è ora nella pagina \"Server\"",
+          "Gioca con i tuoi amici via internet: MCSC apre la porta sul router mentre il server è acceso e mostra l'indirizzo da condividere. Puoi disattivarlo nelle impostazioni del server",
+          "Gestisci mod (Forge, Fabric) e plugin (Paper) dalla pagina del server: aggiungi, trascina o rimuovi i file .jar",
+          "Corrette le impostazioni del server, che venivano schiacciate nelle finestre piccole"
+        ]
+      }
+    },
+    {
       "version": "3.3.0",
       "date": "2026-11-29",
       "title": {

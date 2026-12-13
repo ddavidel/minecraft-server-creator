@@ -1,6 +1,6 @@
 """Navigation sidebar: logo, contextual entries, updates and settings at the bottom.
 
-On the dashboard it shows the app menu ("New server", "Dashboard"); on a server's
+On the Dashboard and Servers pages it shows the app menu; on a server's
 pages it shows that server (name, state) and its sections.
 """
 
@@ -23,7 +23,16 @@ from mcsc import MinecraftServer
 
 from mcsc_gui.core import server_manager as sm
 from mcsc_gui.core.translations import translate as _
-from mcsc_gui.ui.navigator import BACKUPS, CONFIGURATION, CONSOLE, SERVER, SERVER_SETTINGS
+from mcsc_gui.ui.navigator import (
+    ADDONS,
+    BACKUPS,
+    CONFIGURATION,
+    CONSOLE,
+    DASHBOARD,
+    SERVER,
+    SERVER_SETTINGS,
+    SERVERS,
+)
 from mcsc_gui.ui.theme.icons import icon
 from mcsc_gui.ui.theme.tokens import TOKENS
 from mcsc_gui.ui.widgets.card import Card
@@ -37,6 +46,7 @@ SERVER_NAV: tuple[tuple[str, str, str], ...] = (
     (SERVER, "Overview", "view-dashboard-outline"),
     (CONSOLE, "Console", "terminal"),
     (CONFIGURATION, "Configuration", "file-cog-outline"),
+    (ADDONS, "Mods", "puzzle-outline"),  # "Plugins" on Paper, hidden on Vanilla
     (BACKUPS, "Backups", "archive-outline"),
     (SERVER_SETTINGS, "Settings", "tune"),
 )
@@ -73,6 +83,7 @@ class _Logo(QWidget):
 class Sidebar(QFrame):
     section_clicked = Signal(str, str)  # server_id, section
     dashboard_clicked = Signal()
+    servers_clicked = Signal()
     new_server_clicked = Signal()
     updates_clicked = Signal()
     settings_clicked = Signal()
@@ -103,23 +114,30 @@ class Sidebar(QFrame):
         app_layout.addSpacing(s.md)
         app_layout.addWidget(label(_("MENU"), "overline"))
         self.dashboard_button = self._nav(_("Dashboard"), "space_dashboard")
-        self.dashboard_button.setCheckable(True)
         self.dashboard_button.clicked.connect(self.dashboard_clicked)
-        app_layout.addWidget(self.dashboard_button)
+        self.servers_button = self._nav(_("Servers"), "server")
+        self.servers_button.clicked.connect(self.servers_clicked)
+        # Route kind -> (button, icon)
+        self._entries = {DASHBOARD: (self.dashboard_button, "space_dashboard"),
+                         SERVERS: (self.servers_button, "server")}
+        for entry, _icon in self._entries.values():
+            entry.setCheckable(True)
+            app_layout.addWidget(entry)
         app_layout.addStretch(1)
         self._modes.addWidget(app_menu)
 
         self._group = QButtonGroup(self)
         self._group.setExclusive(False)
-        self._group.addButton(self.dashboard_button)
+        for entry, _icon in self._entries.values():
+            self._group.addButton(entry)
 
         server_menu = QWidget()
         server_layout = QVBoxLayout(server_menu)
         server_layout.setContentsMargins(0, 0, 0, 0)
         server_layout.setSpacing(s.xs)
-        self.back_button = self._nav(_("Dashboard"), "arrow_back")
-        self.back_button.setToolTip(_("Back to the dashboard"))
-        self.back_button.clicked.connect(self.dashboard_clicked)
+        self.back_button = self._nav(_("Servers"), "arrow_back")
+        self.back_button.setToolTip(_("Back to the servers"))
+        self.back_button.clicked.connect(self.servers_clicked)
         server_layout.addWidget(self.back_button)
         server_layout.addSpacing(s.sm)
 
@@ -163,10 +181,12 @@ class Sidebar(QFrame):
         return btn
 
     def set_active(self, entry: str | None) -> None:
-        """Highlight ``"dashboard"`` (or nothing for inner pages)."""
-        self.dashboard_button.setChecked(entry == "dashboard")
-        color = TOKENS.palette.accent if entry == "dashboard" else TOKENS.palette.text_muted
-        self.dashboard_button.setIcon(icon("space_dashboard", color))
+        """Highlight the Dashboard or Servers entry (nothing for inner pages)."""
+        for kind, (btn, icon_name) in self._entries.items():
+            active = kind == entry
+            btn.setChecked(active)
+            btn.setIcon(icon(icon_name, TOKENS.palette.accent if active
+                             else TOKENS.palette.text_muted))
 
     # --------------------------------------------------------- server menu
 
@@ -184,6 +204,11 @@ class Sidebar(QFrame):
         self.server = server
         self.section = section
         self._modes.setCurrentIndex(1)
+        addons = self.section_buttons[ADDONS]
+        addons.setVisible(sm.supports_addons(server))
+        if sm.supports_addons(server):
+            addons.setText(sm.addons_title(server))
+            addons.setAccessibleName(sm.addons_title(server))
         for sec, _text, icon_name in SERVER_NAV:
             btn = self.section_buttons[sec]
             active = sec == section

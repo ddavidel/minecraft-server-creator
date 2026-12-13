@@ -16,6 +16,7 @@ USER_SETTINGS_PATH = os.path.join(user_data_dir("mcsc"), "config", "user_setting
 # shortcut_prompt_shown: the "add a desktop shortcut?" popup was already shown once
 # auto_backup: app-wide automatic backup policy (see AUTO_BACKUP_POLICIES)
 # backup_retention: automatic backups kept per server (0 = unlimited)
+# backup_reminder_days: age of a backup that the Dashboard reports as old (0 = never)
 # last_seen_version: the last version whose "What's New" notes were shown
 # start_with_os: start the app (in the tray) at login; see mcsc_gui.core.autostart
 # close_to_tray: closing the window hides it in the system tray instead of quitting
@@ -24,7 +25,7 @@ USER_SETTINGS_PATH = os.path.join(user_data_dir("mcsc"), "config", "user_setting
 KNOWN_SETTINGS = [
     "language", "native_title_bar", "shortcut_prompt_shown", "auto_backup", "backup_retention",
     "last_seen_version", "start_with_os", "close_to_tray", "tray_hint_shown",
-    "auto_update_attempted",
+    "auto_update_attempted", "backup_reminder_days",
 ]
 
 # Use the OS title bar unless the user opts into the custom one
@@ -34,6 +35,7 @@ DEFAULT_NATIVE_TITLE_BAR = True
 AUTO_BACKUP_POLICIES = ("never", "on_start", "on_stop")
 DEFAULT_AUTO_BACKUP = "never"
 DEFAULT_BACKUP_RETENTION = 5
+DEFAULT_BACKUP_REMINDER_DAYS = 7
 
 # Closing the window keeps the app (and its servers) running in the tray
 DEFAULT_CLOSE_TO_TRAY = True
@@ -58,11 +60,11 @@ def _to_policy(value) -> str:
     return value
 
 
-def _to_retention(value) -> int:
-    """A non negative number of backups to keep (0 = unlimited)."""
+def _to_count(value) -> int:
+    """A non negative number (backups to keep, days)."""
     value = int(value)
     if value < 0:
-        raise ValueError(f"Retention can't be negative: {value}")
+        raise ValueError(f"It can't be negative: {value}")
     return value
 
 
@@ -71,12 +73,13 @@ TYPES_CONVERTION = {
     "native_title_bar": _to_bool,
     "shortcut_prompt_shown": _to_bool,
     "auto_backup": _to_policy,
-    "backup_retention": _to_retention,
+    "backup_retention": _to_count,
     "last_seen_version": str,
     "start_with_os": _to_bool,
     "close_to_tray": _to_bool,
     "tray_hint_shown": _to_bool,
     "auto_update_attempted": str,
+    "backup_reminder_days": _to_count,
 }
 
 

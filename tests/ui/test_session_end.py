@@ -18,6 +18,7 @@ class FakeApp(QObject):
 class FakeEvents(QObject):
     state_changed = Signal(str, str, str)
     busy_changed = Signal(str)
+    port_mapping_changed = Signal(str, object)
 
 
 class FakeWindow(QWidget):
