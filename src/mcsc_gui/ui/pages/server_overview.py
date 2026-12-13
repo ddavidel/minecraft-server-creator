@@ -19,11 +19,13 @@ from PySide6.QtWidgets import (
 from mcsc import Backup, MinecraftServer, ServerState
 
 from mcsc_gui.config import settings as mcssettings
-from mcsc_gui.core import players
+from mcsc_gui.core import external_access, players, port_mapping
 from mcsc_gui.core import server_manager as sm
+from mcsc_gui.core.port_mapping import MappingState
 from mcsc_gui.core.translations import translate as _
 from mcsc_gui.ui import backup_actions
 from mcsc_gui.ui.config_files import config_file_label, visible_config_files
+from mcsc_gui.ui.dialogs.external_access import ExternalAccessDialog, check_text
 from mcsc_gui.ui.dialogs.stats_history import StatsHistoryDialog
 from mcsc_gui.ui.navigator import BACKUPS, CONFIGURATION, SERVER
 from mcsc_gui.ui.pages.server_base import ServerPage
@@ -125,6 +127,27 @@ class ServerOverviewPage(ServerPage):
         connection.layout_.addLayout(address_row)
         connection.layout_.addWidget(
             label(_("Players on your network join with this address."), "muted", wrap=True))
+        # Shown once the user looked it up: the page never asks for it by itself
+        self.internet_box = QWidget()
+        internet = QVBoxLayout(self.internet_box)
+        internet.setContentsMargins(0, 0, 0, 0)
+        internet.setSpacing(s.sm)
+        internet_row = QHBoxLayout()
+        internet_row.setSpacing(s.sm)
+        self.internet_label = label("", "title")
+        self.internet_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        internet_row.addWidget(self.internet_label, 1)
+        self.internet_copy_button = icon_button("content-copy", _("Copy internet address"))
+        self.internet_copy_button.clicked.connect(
+            lambda: self._copy(self.internet_label.text()))
+        internet_row.addWidget(self.internet_copy_button)
+        internet.addLayout(internet_row)
+        self.internet_state = label("", "muted", wrap=True)
+        internet.addWidget(self.internet_state)
+        connection.layout_.addWidget(self.internet_box)
+        self.internet_button = button(_("Play over the internet"), "web")
+        self.internet_button.clicked.connect(self.show_external_access)
+        connection.layout_.addWidget(self.internet_button, 0, Qt.AlignmentFlag.AlignLeft)
         side.addWidget(connection)
 
         players_card = Card(padding=s.md)
@@ -195,6 +218,7 @@ class ServerOverviewPage(ServerPage):
     def refresh(self) -> None:
         super().refresh()
         self.address_label.setText(sm.connection_address(self.server))
+        self._refresh_internet()
         reason = backup_actions.backup_block_reason(self.server)
         self.backup_button.setEnabled(reason is None)
         self.backup_button.setToolTip(reason or "")
@@ -242,8 +266,34 @@ class ServerOverviewPage(ServerPage):
         for filename, enabled in files:
             self.file_buttons[filename].setEnabled(enabled)
 
+    def _refresh_internet(self) -> None:
+        address = sm.internet_address(self.server)
+        self.internet_box.setVisible(address is not None)
+        if address is None:
+            return
+        self.internet_label.setText(address)
+        check = external_access.last_check(self.server.id)
+        status = port_mapping.status(self.server.id)
+        if check is not None:
+            text = check_text(check)
+        elif status.state is MappingState.OFF:
+            text = _("Address for friends outside your network.")
+        else:
+            text = sm.mapping_message(status)
+        self.internet_state.setText(text)
+
+    def show_external_access(self) -> ExternalAccessDialog:
+        dialog = ExternalAccessDialog(self, self.server, self._events)
+        dialog.closed.connect(self._refresh_internet)
+        dialog.open()
+        return dialog
+
     def copy_address(self) -> None:
-        QGuiApplication.clipboard().setText(self.address_label.text())
+        self._copy(self.address_label.text())
+
+    @staticmethod
+    def _copy(address: str) -> None:
+        QGuiApplication.clipboard().setText(address)
         manager = toasts()
         if manager is not None:
             manager.success(_("Address copied"))
@@ -266,6 +316,9 @@ class ServerOverviewPage(ServerPage):
 
     def on_players_changed(self, status: players.PlayerStatus) -> None:
         self._show_players(status)
+
+    def on_port_mapping_changed(self, status: port_mapping.MappingStatus) -> None:
+        self._refresh_internet()
 
     def on_dispose(self) -> None:
         self.usage_timer.stop()

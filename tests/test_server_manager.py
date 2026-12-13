@@ -223,7 +223,7 @@ class CreateServerTests(unittest.TestCase):
 
             self.assertIs(server, fake_server)
             create.assert_called_once_with("New", "1.21.4", ServerType.PAPER,
-                                           accept_eula=True, ram_gb=2)
+                                           accept_eula=True, ram_gb=2, port=25565)
             self.assertEqual(sent, ["server_create"])
 
 

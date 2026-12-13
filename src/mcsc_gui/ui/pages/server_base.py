@@ -131,6 +131,7 @@ class ServerPage(QWidget):
         self._listen(events.addons_changed, self._on_addons_changed)
         self._listen(events.output_lines, self._on_output)
         self._listen(events.players_changed, self._on_players_changed)
+        self._listen(events.port_mapping_changed, self._on_port_mapping_changed)
 
     # ------------------------------------------------------------- lifecycle
 
@@ -180,6 +181,10 @@ class ServerPage(QWidget):
     def on_players_changed(self, status) -> None:
         """New online players status of the server (:class:`players.PlayerStatus`)."""
 
+    def on_port_mapping_changed(self, status) -> None:
+        """The server's port was opened or closed on the router
+        (:class:`port_mapping.MappingStatus`)."""
+
     def on_dispose(self) -> None:
         """Release timers and other resources."""
 
@@ -214,3 +219,7 @@ class ServerPage(QWidget):
     def _on_players_changed(self, server_id: str, status) -> None:
         if server_id == self.server.id:
             self.on_players_changed(status)
+
+    def _on_port_mapping_changed(self, server_id: str, status) -> None:
+        if server_id == self.server.id:
+            self.on_port_mapping_changed(status)

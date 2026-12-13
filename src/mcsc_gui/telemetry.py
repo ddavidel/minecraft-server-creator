@@ -25,6 +25,7 @@ ALLOWED_EVENTS = {
     "server_start",
     "server_stop",
     "settings_change",
+    "external_access",
 }
 
 

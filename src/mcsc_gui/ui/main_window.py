@@ -740,10 +740,11 @@ class MainWindow(QMainWindow):
         # "On stop" automatic backups run after the servers stop: wait for them too
         backing_up = sm.pending_backups() > 0 or any(
             sm.effective_backup_policy(s) == "on_stop" for s in sm.manager.active_servers)
-        if sm.any_server_active() or backing_up:
+        if sm.any_server_active() or backing_up or sm.ports_open():
             self.open_dialog(ShutdownDialog(self, backing_up=backing_up))
         # Never wait forever: servers are killed after SERVER_STOP_TIMEOUT anyway
-        timeout = mcssettings.SERVER_STOP_TIMEOUT + TELEMETRY_CLOSE_TIMEOUT + 10
+        timeout = (mcssettings.SERVER_STOP_TIMEOUT + mcssettings.PORT_CLOSE_TIMEOUT
+                   + TELEMETRY_CLOSE_TIMEOUT + 10)
         if backing_up:
             timeout += BACKUP_CLOSE_TIMEOUT
         QTimer.singleShot(timeout * 1000, self._finish_quit)

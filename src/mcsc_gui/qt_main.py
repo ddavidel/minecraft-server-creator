@@ -193,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
     bridge.call(_sync_autostart)
     bridge.call(sm.preload_versions)
     bridge.call(stats_history.prune_old)
+    bridge.submit(sm.close_leftover_ports())  # ports a crash left open on the router
     window.auto_start_future = bridge.submit(_auto_start_servers())
     bridge.call(_send_app_start, previous_unclean)
     window.start_update_check()

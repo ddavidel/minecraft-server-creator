@@ -48,14 +48,18 @@ def test_clone_copies_files_and_settings_but_not_backups(app):  # noqa: F811
     assert clone.id != source.id and clone.path != source.path
     assert clone.path == app.manager.servers_dir / clone.id
     assert app.manager.find(clone.id) is clone
-    assert hashes(clone.path) == hashes(source.path)
+    copied, original = hashes(clone.path), hashes(source.path)
+    # Only the port changes, so that both can run together
+    assert copied.pop("server.properties") != original.pop("server.properties")
+    assert copied == original
+    assert clone.read_properties() == {"motd": "hello", "server-port": "25566"}
     assert clone.eula_accepted
     config = clone.config
     assert config.name == "Survival copy"
     assert config.ram_gb == 5
     assert (config.server_type, config.version) == (ServerType.PAPER, "1.21.4")
     assert (config.port, config.address, config.java_path, config.jvm_args) == \
-        (25570, None, "java", ["-XX:+UseG1GC"])
+        (25566, None, "java", ["-XX:+UseG1GC"])
     assert config.jvm_args is not source.config.jvm_args
     assert sm.server_backup_policy(clone) == "on_stop"
     assert sm.list_backups(clone) == []
@@ -88,7 +92,8 @@ def test_clone_forge_keeps_the_install_layout(app):  # noqa: F811
     clone = asyncio.run(sm.clone_server(source, "Modded copy", 6, accept_eula=True))
     assert clone.server_dir == clone.path / "server"
     assert (clone.server_dir / "libraries" / "net" / "minecraftforge" / "forge").is_dir()
-    assert (clone.server_dir / "server.properties").read_text(encoding="utf-8") == "motd=forge\n"
+    assert (clone.server_dir / "server.properties").read_text(encoding="utf-8") == \
+        "motd=forge\nserver-port=25566\n"
 
 
 def test_unsupported_folder_is_reported_and_leaves_nothing(app):  # noqa: F811
