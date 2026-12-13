@@ -449,8 +449,9 @@ translations = {
     "Checking…": "Verifica in corso…",
     "Checks from the internet if the server can be reached.": "Controlla da internet se il server è raggiungibile.",
     "The port will be opened when the server starts.": "La porta verrà aperta all'avvio del server.",
-    "Copy internet address": "Copia indirizzo internet",
-    "Address for friends outside your network.": "Indirizzo per gli amici fuori dalla tua rete.",
+    "Your friends join with this address while the server is running.": "I tuoi amici entrano con questo indirizzo mentre il server è in esecuzione.",
+    "Public address not available: only players on your network can join with this one.": "Indirizzo pubblico non disponibile: con questo possono entrare solo i giocatori della tua rete.",
+    "When on, friends join from the internet and the server page shows the public address. When off, only players on your network can join and it shows the local address.": "Se attiva, gli amici entrano da internet e la pagina del server mostra l'indirizzo pubblico. Se disattivata, possono entrare solo i giocatori della tua rete e viene mostrato l'indirizzo locale.",
     # Dashboard
     "Dashboard": "Dashboard",
     "Servers online": "Server attivi",

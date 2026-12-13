@@ -63,6 +63,7 @@ def server(app, log, monkeypatch):  # noqa: F811
     monkeypatch.setattr(s, "build_command", lambda: [sys.executable, "-c", SERVER])
     sm._attach(s)  # pylint: disable=protected-access
     sm.set_player_tracking(s, False)
+    sm.prefs.set(s.id, sm.UPNP_PREF, False)
     yield s
     sm._detach(s)  # pylint: disable=protected-access
 

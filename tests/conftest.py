@@ -1,5 +1,8 @@
+from unittest import mock
+
 import pytest
 
+from mcsc_gui import telemetry
 from mcsc_gui.core import activity, external_access, overview, players, port_mapping, \
     ports, stats_history, translations
 from mcsc_gui.core import server_manager as sm
@@ -15,6 +18,23 @@ def _no_stats_database():
     yield
     stats_history.configure(previous)
     activity.configure(previous_activity)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_telemetry():
+    """Tests never send telemetry, nor queue it in the user's folder (the app would send it
+    at its next start)."""
+    def no_post(*_args, **_kwargs):
+        raise AssertionError("a test tried to send data to the internet")
+
+    fake = mock.create_autospec(telemetry.TelemetryClient, instance=True)
+    telemetry.get_telemetry_client.cache_clear()
+    with mock.patch.object(telemetry, "TelemetryClient", return_value=fake):
+        # Cached for the whole process, whoever imported the function: it's never restored,
+        # because a background thread may still send an event after the last test
+        assert telemetry.get_telemetry_client() is fake
+    with mock.patch.object(telemetry.requests, "post", no_post):
+        yield
 
 
 @pytest.fixture(autouse=True)

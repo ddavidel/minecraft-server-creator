@@ -2,8 +2,9 @@
 Can friends join from the internet? Public address and reachability check.
 
 Both ask a third party (:data:`~mcsc_gui.config.settings.PUBLIC_IP_API`,
-:data:`~mcsc_gui.config.settings.REACHABILITY_API`), so nothing here runs unless
-the user asks for it. Connecting from this PC to its own public address proves
+:data:`~mcsc_gui.config.settings.REACHABILITY_API`), so the address is looked up
+only for a server open to the internet (or when the user asks) and the check runs only
+when the user asks for it. Connecting from this PC to its own public address proves
 nothing: many routers don't support it (NAT loopback).
 
 Addresses are never logged, nor put in the messages of the errors raised.
