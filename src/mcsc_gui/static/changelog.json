@@ -2,40 +2,23 @@
   "schema": 1,
   "releases": [
     {
-      "version": "3.5.0",
-      "title": {
-        "en": "Play over the internet",
-        "it": "Gioca via internet"
-      },
-      "highlights": {
-        "en": [
-          "Your friends can join over the internet: the server page shows the public address to share, and \"Play over the internet\" checks that the server can be reached",
-          "The port is opened on your router by itself (UPnP), only while the server runs. Turn off \"Open the port automatically\" in the server settings to play only on your network: the server page then shows the local address. The port is closed when the server stops and, if the app or the PC is turned off abruptly, the router closes it by itself within 5 minutes. If your provider doesn't allow the server's port, MCSC finds one that works",
-          "Run several servers at once: every new or cloned server gets its own port, and a server whose port is taken moves to a free one by itself when it starts",
-          "The address shown on the server page now follows the port in server.properties"
-        ],
-        "it": [
-          "I tuoi amici possono entrare via internet: la pagina del server mostra l'indirizzo pubblico da condividere e \"Gioca via internet\" verifica che il server sia raggiungibile",
-          "La porta viene aperta da sola sul router (UPnP), solo mentre il server è in esecuzione. Disattiva \"Apri la porta automaticamente\" nelle impostazioni del server per giocare solo nella tua rete: la pagina del server mostrerà l'indirizzo locale. La porta si chiude quando il server si ferma e, se l'app o il PC si spengono di colpo, il router la chiude da solo entro 5 minuti. Se il tuo provider non permette la porta del server, MCSC ne trova una che funziona",
-          "Tieni accesi più server insieme: ogni server nuovo o clonato ha la sua porta, e un server con la porta occupata passa da solo a una libera all'avvio",
-          "L'indirizzo mostrato nella pagina del server ora segue la porta in server.properties"
-        ]
-      }
-    },
-    {
       "version": "3.4.0",
       "title": {
-        "en": "Mods and plugins",
-        "it": "Mod e plugin"
+        "en": "Internet play, mods and plugins",
+        "it": "Gioco via internet, mod e plugin"
       },
       "highlights": {
         "en": [
-          "Manage the mods of Forge and Fabric servers and the plugins of Paper servers from the new \"Mods\" / \"Plugins\" section: see what's installed, add .jar files (or drag them in) and remove them",
-          "Fixed the server settings: fields are no longer get squashed in small windows, the page now scrolls"
+          "New Dashboard with all your servers at a glance: alerts, resource usage, disk space and recent activity. The server list is now in the \"Servers\" page",
+          "Play with your friends over the internet: MCSC opens the port on your router while the server runs and shows the address to share. You can turn this off in the server settings",
+          "Manage mods (Forge, Fabric) and plugins (Paper) from the server page: add, drag in or remove .jar files",
+          "Fixed the server settings being squashed in small windows"
         ],
         "it": [
-          "Gestisci le mod dei server Forge e Fabric e i plugin dei server Paper dalla nuova sezione \"Mod\" / \"Plugin\": vedi cosa è installato, aggiungi file .jar (anche trascinandoli) e rimuovili",
-          "Corrette le impostazioni del server: lo slider della RAM e gli altri campi non vengono più schiacciati nelle finestre piccole, ora la pagina scorre"
+          "Nuova Dashboard con tutti i tuoi server a colpo d'occhio: avvisi, consumo di risorse, spazio su disco e attività recente. L'elenco dei server è ora nella pagina \"Server\"",
+          "Gioca con i tuoi amici via internet: MCSC apre la porta sul router mentre il server è acceso e mostra l'indirizzo da condividere. Puoi disattivarlo nelle impostazioni del server",
+          "Gestisci mod (Forge, Fabric) e plugin (Paper) dalla pagina del server: aggiungi, trascina o rimuovi i file .jar",
+          "Corrette le impostazioni del server, che venivano schiacciate nelle finestre piccole"
         ]
       }
     },
