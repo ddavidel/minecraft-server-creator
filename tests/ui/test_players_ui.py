@@ -1,4 +1,4 @@
-"""Online players in the UI: dashboard card, server overview, settings, editor, history."""
+"""Online players in the UI: server card, server overview, settings, editor, history."""
 
 import time
 from unittest import mock
@@ -17,7 +17,7 @@ from mcsc_gui.core.server_prefs import ServerPrefs
 from mcsc_gui.core.stats_history import StatsSample
 from mcsc_gui.ui.dialogs.stats_history import StatsHistoryDialog
 from mcsc_gui.ui.pages.config_editor import ConfigEditorPage
-from mcsc_gui.ui.pages.dashboard import DashboardPage
+from mcsc_gui.ui.pages.servers import ServersPage
 from mcsc_gui.ui.pages.server_overview import ServerOverviewPage
 from mcsc_gui.ui.pages.server_settings import ServerSettingsPage
 from mcsc_gui.ui.server_events import ServerEvents
@@ -63,7 +63,7 @@ def test_players_changed_signal(qtbot, events):
 
 
 def test_card_chip_only_while_running(qtbot, server, events):
-    page = DashboardPage(events, servers=lambda: [server], find=lambda _id: server)
+    page = ServersPage(events, servers=lambda: [server], find=lambda _id: server)
     qtbot.addWidget(page)
     page.show()
     card = page.cards["srv"]

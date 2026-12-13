@@ -1,6 +1,6 @@
 """Navigation sidebar: logo, contextual entries, updates and settings at the bottom.
 
-On the dashboard it shows the app menu ("New server", "Dashboard"); on a server's
+On the Servers page it shows the app menu ("New server", "Servers"); on a server's
 pages it shows that server (name, state) and its sections.
 """
 
@@ -80,7 +80,7 @@ class _Logo(QWidget):
 
 class Sidebar(QFrame):
     section_clicked = Signal(str, str)  # server_id, section
-    dashboard_clicked = Signal()
+    servers_clicked = Signal()
     new_server_clicked = Signal()
     updates_clicked = Signal()
     settings_clicked = Signal()
@@ -110,24 +110,24 @@ class Sidebar(QFrame):
         app_layout.addWidget(self.new_server_button)
         app_layout.addSpacing(s.md)
         app_layout.addWidget(label(_("MENU"), "overline"))
-        self.dashboard_button = self._nav(_("Dashboard"), "space_dashboard")
-        self.dashboard_button.setCheckable(True)
-        self.dashboard_button.clicked.connect(self.dashboard_clicked)
-        app_layout.addWidget(self.dashboard_button)
+        self.servers_button = self._nav(_("Servers"), "server")
+        self.servers_button.setCheckable(True)
+        self.servers_button.clicked.connect(self.servers_clicked)
+        app_layout.addWidget(self.servers_button)
         app_layout.addStretch(1)
         self._modes.addWidget(app_menu)
 
         self._group = QButtonGroup(self)
         self._group.setExclusive(False)
-        self._group.addButton(self.dashboard_button)
+        self._group.addButton(self.servers_button)
 
         server_menu = QWidget()
         server_layout = QVBoxLayout(server_menu)
         server_layout.setContentsMargins(0, 0, 0, 0)
         server_layout.setSpacing(s.xs)
-        self.back_button = self._nav(_("Dashboard"), "arrow_back")
-        self.back_button.setToolTip(_("Back to the dashboard"))
-        self.back_button.clicked.connect(self.dashboard_clicked)
+        self.back_button = self._nav(_("Servers"), "arrow_back")
+        self.back_button.setToolTip(_("Back to the servers"))
+        self.back_button.clicked.connect(self.servers_clicked)
         server_layout.addWidget(self.back_button)
         server_layout.addSpacing(s.sm)
 
@@ -171,10 +171,10 @@ class Sidebar(QFrame):
         return btn
 
     def set_active(self, entry: str | None) -> None:
-        """Highlight ``"dashboard"`` (or nothing for inner pages)."""
-        self.dashboard_button.setChecked(entry == "dashboard")
-        color = TOKENS.palette.accent if entry == "dashboard" else TOKENS.palette.text_muted
-        self.dashboard_button.setIcon(icon("space_dashboard", color))
+        """Highlight ``"servers"`` (or nothing for inner pages)."""
+        self.servers_button.setChecked(entry == "servers")
+        color = TOKENS.palette.accent if entry == "servers" else TOKENS.palette.text_muted
+        self.servers_button.setIcon(icon("server", color))
 
     # --------------------------------------------------------- server menu
 

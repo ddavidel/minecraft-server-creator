@@ -87,7 +87,7 @@ translations = {
     # Qt (PySide6) UI
     "Edit spigot properties": "Modifica proprietà spigot",
     "Edit paper properties": "Modifica proprietà paper",
-    "Dashboard": "Dashboard",
+    "Servers": "Server",
     "New server": "Nuovo server",
     "MENU": "MENU",
     "Stop": "Ferma",
@@ -197,7 +197,7 @@ translations = {
     "A backup, restore, export, import or version update is in progress: quitting now cancels it. Are you sure you want to quit?": "È in corso un backup, un ripristino, un'esportazione, un'importazione o un aggiornamento di versione: uscendo ora verrà annullato. Sei sicuro di voler uscire?",
     "Stopping and backing up servers, please wait…": "Arresto e backup dei server in corso, attendere…",
     # Server pages (overview, console, configuration, backups, settings)
-    "Back to the dashboard": "Torna alla dashboard",
+    "Back to the servers": "Torna ai server",
     "SERVER": "SERVER",
     "Overview": "Panoramica",
     "Configuration": "Configurazione",

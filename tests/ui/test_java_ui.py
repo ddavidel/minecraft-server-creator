@@ -8,7 +8,7 @@ from mcsc import JAVA_AUTO, IncompatibleJavaError, ServerState
 
 from mcsc_gui.core import server_manager as sm
 from mcsc_gui.core.server_prefs import ServerPrefs
-from mcsc_gui.ui.pages.dashboard import DashboardPage
+from mcsc_gui.ui.pages.servers import ServersPage
 from mcsc_gui.ui.pages.server_console import ServerConsolePage
 from mcsc_gui.ui.pages.server_settings import ServerSettingsPage
 from mcsc_gui.ui.server_events import ServerEvents
@@ -65,7 +65,7 @@ def test_badge_shows_not_installed_and_installing(qtbot):
 
 
 def test_card_of_a_server_to_install(qtbot, new_server, events):
-    page = DashboardPage(events, servers=lambda: [new_server], find={"srv": new_server}.get)
+    page = ServersPage(events, servers=lambda: [new_server], find={"srv": new_server}.get)
     qtbot.addWidget(page)
     page.show()
     card = page.cards["srv"]

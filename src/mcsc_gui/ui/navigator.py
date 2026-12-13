@@ -1,7 +1,7 @@
 """
 Page navigation inside the main window's ``QStackedWidget`` (FR-022).
 
-The dashboard is persistent; detail and editor pages are created on every
+The Servers page is persistent; detail and editor pages are created on every
 navigation and destroyed when left (their ``dispose()`` is called first, then
 ``deleteLater``). A page can block leaving (e.g. unsaved changes) by
 implementing ``can_leave() -> bool`` and ``confirm_leave(proceed)``.
@@ -21,7 +21,7 @@ from mcsc_gui.ui.theme.tokens import TOKENS
 
 logger = logging.getLogger(__name__)
 
-DASHBOARD = "dashboard"
+SERVERS = "servers"  # the list of servers, opened at app start
 # Sections of a server page, in sidebar order (the sidebar becomes contextual on them)
 SERVER = "server"  # overview
 CONSOLE = "console"
@@ -54,18 +54,18 @@ PageFactory = Callable[[Route], QWidget | None]
 class Navigator(QObject):
     page_changed = Signal(str)  # route kind
 
-    def __init__(self, stack: QStackedWidget, dashboard: QWidget, factory: PageFactory,
+    def __init__(self, stack: QStackedWidget, servers_page: QWidget, factory: PageFactory,
                  parent: QObject | None = None, *, animate: bool = True) -> None:
         super().__init__(parent)
         self._stack = stack
-        self._dashboard = dashboard
+        self._servers_page = servers_page
         self._factory = factory
         self._animate = animate
-        self._history: list[Route] = [Route(DASHBOARD)]
+        self._history: list[Route] = [Route(SERVERS)]
         self._anim: QPropertyAnimation | None = None
-        if stack.indexOf(dashboard) < 0:
-            stack.addWidget(dashboard)
-        stack.setCurrentWidget(dashboard)
+        if stack.indexOf(servers_page) < 0:
+            stack.addWidget(servers_page)
+        stack.setCurrentWidget(servers_page)
 
     # ------------------------------------------------------------ properties
 
@@ -87,15 +87,15 @@ class Navigator(QObject):
 
     # -------------------------------------------------------------- actions
 
-    def to_dashboard(self) -> None:
-        self._go(Route(DASHBOARD), mode="reset")
+    def to_servers(self) -> None:
+        self._go(Route(SERVERS), mode="reset")
 
     def to_server(self, server_id: str) -> None:
         """Open a server's overview."""
         self.to_section(server_id, SERVER)
 
     def to_section(self, server_id: str, section: str) -> None:
-        """Open a section of a server. Sections are siblings: "back" goes to the dashboard."""
+        """Open a section of a server. Sections are siblings: "back" goes to the Servers page."""
         if section not in SERVER_SECTIONS:
             raise ValueError(f"Unknown server section: {section!r}")
         self._go(Route(section, (server_id,)), mode="section")
@@ -110,15 +110,15 @@ class Navigator(QObject):
 
     def reload(self) -> None:
         """Recreate the current page (e.g. after the server was renamed)."""
-        if self.current_route.kind != DASHBOARD:
+        if self.current_route.kind != SERVERS:
             self._go(self.current_route, mode="replace", force=True)
 
     def dispose(self) -> None:
-        """Destroy the current page (if not the dashboard): the navigator is being replaced."""
+        """Destroy the current page (if not the Servers page): the navigator is being replaced."""
         if self._anim is not None:
             self._anim.stop()
         page = self.current_page
-        if page is not None and page is not self._dashboard:
+        if page is not None and page is not self._servers_page:
             self._destroy(page)
 
     # ------------------------------------------------------------ internals
@@ -136,8 +136,8 @@ class Navigator(QObject):
         self._navigate(route, mode)
 
     def _navigate(self, route: Route, mode: str) -> None:
-        if route.kind == DASHBOARD:
-            new_page: QWidget | None = self._dashboard
+        if route.kind == SERVERS:
+            new_page: QWidget | None = self._servers_page
         else:
             new_page = self._factory(route)
             if new_page is None:  # e.g. the server doesn't exist anymore
@@ -145,23 +145,23 @@ class Navigator(QObject):
                 return
 
         if mode == "reset":
-            self._history = [Route(DASHBOARD)]
+            self._history = [Route(SERVERS)]
         elif mode == "back":
             self._history.pop()
         elif mode == "replace":
             self._history[-1] = route
         elif mode == "section":
-            self._history = [Route(DASHBOARD), route]
+            self._history = [Route(SERVERS), route]
         else:
             self._history.append(route)
         if self._history[-1] != route:
             self._history.append(route)
 
         old_page = self.current_page
-        if new_page is not self._dashboard:
+        if new_page is not self._servers_page:
             self._stack.addWidget(new_page)
         self._stack.setCurrentWidget(new_page)
-        if old_page is not self._dashboard and old_page is not new_page:
+        if old_page is not self._servers_page and old_page is not new_page:
             self._destroy(old_page)
         self._fade_in(new_page)
         self.page_changed.emit(route.kind)
