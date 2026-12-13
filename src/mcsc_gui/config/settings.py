@@ -40,3 +40,11 @@ BACKUPS_DIR_PATH = os.path.join(DATA_DIR_PATH, "backups")
 SERVER_PREFS_PATH = os.path.join(DATA_DIR_PATH, "config", "server_prefs.json")
 # History of the server stats (players, CPU, RAM) for the trend charts (SQLite)
 STATS_DB_PATH = os.path.join(DATA_DIR_PATH, "stats.db")
+
+# ACCESS FROM OUTSIDE (public address, reachability check, port opened on the router)
+# Asked only when the user opens the dialog or clicks Check (see the README privacy policy)
+PUBLIC_IP_API = "https://api.ipify.org"
+REACHABILITY_API = "https://api.mcstatus.io/v2/status/java"
+# Ports opened on the router and not confirmed closed yet (normally empty while nothing runs)
+PORT_MAPPINGS_PATH = os.path.join(DATA_DIR_PATH, "config", "port_mappings.json")
+PORT_CLOSE_TIMEOUT = 10  # seconds the app waits for the router when it quits

@@ -38,6 +38,7 @@ import logging
 import os
 import string
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -100,9 +101,11 @@ from mcsc.manager import VERSION_CHANGE_MARKER
 from mcsc.versions import minecraft_version, version_key
 
 from mcsc_gui.config import settings as mcssettings
-from mcsc_gui.core import players, stats_history
+from mcsc_gui.core import external_access, players, port_mapping, ports, stats_history
 from mcsc_gui.core.notifier import get_notifier, notify_warning
 from mcsc_gui.core.os_utils import local_ip_address
+from mcsc_gui.core.port_mapping import MappingState, MappingStatus
+from mcsc_gui.core.ports import Endpoint, server_endpoint
 from mcsc_gui.core.server_prefs import ServerPrefs
 from mcsc_gui.core.translations import translate as _
 from mcsc_gui.core.user_settings import (
@@ -176,11 +179,27 @@ AUTO_START_POLL = 0.5
 # Per-server preference: read the online players through the Query protocol and
 # keep enable-query/query.port on in server.properties (absent = on)
 PLAYER_TRACKING_PREF = "player_tracking"
+# Per-server preference: open the port on the router while the server runs (absent = off)
+UPNP_PREF = "upnp"
+# External port the router gave a server when its own was refused: [server port, external].
+# Kept so that the address friends use stays the same
+UPNP_PORT_PREF = "upnp_port"
 # Servers being started by auto_start_servers (telemetry "trigger")
 _auto_starting: set[str] = set()
 # Servers whose current run reached STARTING ("server_start" sent once per run, even
 # when a Java download goes STARTING -> INSTALLING -> STARTING)
 _started_runs: set[str] = set()
+
+# Where each server listens in its current (or last) run: server.properties may be edited
+# while it runs, the port only changes at the next start
+_run_endpoints: dict[str, Endpoint] = {}
+# Servers between the choice of their port and the end of start_server
+_claiming_port: set[str] = set()
+_ports_lock = threading.Lock()  # one port is chosen at a time
+# Seconds a port taken by something that isn't a server has to become free
+PORT_RELEASE_WAIT = 1.0
+# (server id, outcome of opening the port) already reported in the current run
+_mapping_reported: set[tuple[str, MappingState]] = set()
 
 # Automatic backup policy of a server: "default" follows the app setting
 DEFAULT_POLICY = "default"
@@ -536,6 +555,20 @@ async def _on_state_change(server: MinecraftServer, old: ServerState, new: Serve
         await send_event_async("server_stop", details=telemetry_details(server))
 
 
+def _sync_router_port(server: MinecraftServer, _old: ServerState, new: ServerState) -> None:
+    """State listener: the port is open on the router only in ``RUNNING``.
+
+    Not a coroutine on purpose: the request is made in the same step as the state
+    change, whatever the other listeners are waiting for.
+    """
+    if new is ServerState.RUNNING:
+        if upnp_enabled(server):
+            _open_router_port(server)
+        return
+    port_mapping.request_close(server.id)
+    external_access.forget_check(server.id)
+
+
 def java_switch_message(server: MinecraftServer, event: JavaSwitchedToAuto) -> str:
     """Translated notification for a server moved to the automatic Java."""
     if event.reason is JavaSwitchReason.CLASS_VERSION:
@@ -601,6 +634,7 @@ def _on_output(server: MinecraftServer, line: str) -> None:
 def _attach(server: MinecraftServer) -> MinecraftServer:
     """Register the app listeners on a server (once)."""
     if server.id not in _attached:
+        server.add_state_listener(_sync_router_port)
         server.add_state_listener(_on_state_change)
         server.add_output_listener(_on_output)
         server.add_event_listener(_on_server_event)
@@ -610,7 +644,8 @@ def _attach(server: MinecraftServer) -> MinecraftServer:
 
 def _detach(server: MinecraftServer) -> None:
     _attached.discard(server.id)
-    for remove, listener in ((server.remove_state_listener, _on_state_change),
+    for remove, listener in ((server.remove_state_listener, _sync_router_port),
+                             (server.remove_state_listener, _on_state_change),
                              (server.remove_output_listener, _on_output),
                              (server.remove_event_listener, _on_server_event)):
         try:
@@ -697,7 +732,8 @@ async def create_server(
     accept_eula: bool,
 ) -> MinecraftServer:
     """Register a new server. Instant: its files (and Java, if needed) are downloaded
-    by pymcsc on the first start, with the progress in the console."""
+    by pymcsc on the first start, with the progress in the console. It gets a port no
+    other server uses."""
     name = (name or "").strip()
     if not name:
         raise ValueError(_("Server name can't be empty"))
@@ -705,12 +741,14 @@ async def create_server(
         raise ValueError(_("Server version can't be empty"))
 
     logger.info(f"Creating server {name!r} ({version})...")
+    port = await asyncio.to_thread(_new_server_port)
     server = await manager.create_async(
         name,
         version,
         ServerType(server_type),
         accept_eula=accept_eula,
         ram_gb=int(ram_gb),
+        port=port,
     )
     _attach(server)
     _fire(_added_callbacks, server)
@@ -760,6 +798,9 @@ async def delete_server(server: MinecraftServer, delete_files: bool,
     manager.delete(server, delete_files=delete_files, delete_backups=delete_backups)
     prefs.remove(server.id)
     _detach(server)
+    port_mapping.request_close(server.id)  # already closed: it's stopped
+    external_access.forget_check(server.id)
+    _run_endpoints.pop(server.id, None)
     store = stats_history.get_store()
     if store is not None:
         try:
@@ -781,6 +822,8 @@ async def start_server(server: MinecraftServer) -> None:
     With the "on start" automatic backup policy the server is backed up first
     (if installed); a failed backup is only a warning, the server starts
     anyway. A busy server (backup, restore, clone...) is never started.
+
+    If its port is taken the server moves to a free one first (:func:`claim_port`).
     """
     operation = server_operation(server)
     if operation is not None:
@@ -789,15 +832,19 @@ async def start_server(server: MinecraftServer) -> None:
     if not server.is_active and not is_busy(server) and server.installed \
             and effective_backup_policy(server) == "on_start":
         await auto_backup(server)
-    if not server.is_active and player_tracking_enabled(server):
-        await _enable_query(server)
     try:
+        if not server.is_active:
+            await _claim_port(server)
+        if not server.is_active and player_tracking_enabled(server):
+            await _enable_query(server)
         await server.start()
     except InstallCancelledError:
         logger.info(f"Start of server {server.id} cancelled")
     except MCSCError as e:
         logger.error(f"Can't start server {server.id}: {e}")
         notify_error(e)
+    finally:
+        _claiming_port.discard(server.id)  # from now on its state says if it's in use
 
 
 async def stop_server(server: MinecraftServer) -> None:
@@ -826,10 +873,14 @@ async def send_command(server: MinecraftServer, command: str) -> None:
 
 
 async def stop_all_servers() -> None:
-    """Stop every running server, then wait for their "on stop" automatic backups."""
+    """Stop every running server, then wait for their ports to be closed on the router
+    (bounded) and for their "on stop" automatic backups."""
     logger.info("Stopping all servers...")
-    await manager.stop_all(mcssettings.SERVER_STOP_TIMEOUT)
-    await asyncio.sleep(0)  # let the state listeners schedule the post-stop backups
+    try:
+        await manager.stop_all(mcssettings.SERVER_STOP_TIMEOUT)
+        await asyncio.sleep(0)  # let the state listeners schedule the post-stop backups
+    finally:
+        await port_mapping.close_all(mcssettings.PORT_CLOSE_TIMEOUT)
     await wait_pending_backups()
 
 
@@ -944,6 +995,293 @@ async def _enable_query(server: MinecraftServer) -> None:
         await asyncio.to_thread(players.ensure_query_enabled, server)
     except Exception as e:  # pylint: disable=broad-exception-caught
         logger.warning(f"Can't enable the query protocol of server {server.id}: {e}")
+
+
+# ---------------------------------------------------------- game port
+
+
+def current_endpoint(server: MinecraftServer) -> Endpoint:
+    """Where the server listens now, or will at the next start if it's stopped. Blocking."""
+    if server.is_active:
+        endpoint = _run_endpoints.get(server.id)
+        if endpoint is not None:
+            return endpoint
+    return server_endpoint(server)
+
+
+def _other_ports(server: MinecraftServer | None = None) -> set[int]:
+    """Ports of the other servers, running or not. Blocking."""
+    return {current_endpoint(s).port for s in get_servers() if s is not server}
+
+
+def _new_server_port() -> int:
+    """A port no server uses, from 25565 up. Blocking."""
+    with _ports_lock:
+        return ports.next_free_port(taken=_other_ports()) or ports.DEFAULT_PORT
+
+
+def _port_user(server: MinecraftServer, port: int) -> MinecraftServer | None:
+    """The server running (or starting) on ``port``, other than ``server``."""
+    for other in get_servers():
+        if other is server or not (other.is_active or other.id in _claiming_port):
+            continue
+        endpoint = _run_endpoints.get(other.id) or server_endpoint(other)
+        if endpoint.port == port:
+            return other
+    return None
+
+
+def _wait_port_free(endpoint: Endpoint) -> bool:
+    """True if nothing uses the port, waiting a little for it to be released."""
+    deadline = time.monotonic() + PORT_RELEASE_WAIT
+    while not ports.is_port_free(endpoint.port, endpoint.host):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def set_port(server: MinecraftServer, port: int) -> None:
+    """Make a stopped server listen on ``port`` from its next start. Blocking.
+
+    ``query.port`` follows if it was the same as the game port.
+    """
+    properties = dict(server.read_properties())
+    old = ports.endpoint_from(server, properties).port
+    if properties or port != ports.DEFAULT_PORT:
+        if properties.get("query.port", "").strip() == str(old):
+            properties["query.port"] = str(port)
+        properties["server-port"] = str(port)
+        server.server_dir.mkdir(parents=True, exist_ok=True)
+        server.write_properties(properties)
+    server.config.port = port
+    manager.save()
+
+
+@dataclass(frozen=True)
+class PortClaim:
+    """The port a server is about to start on (see :func:`claim_port`)."""
+
+    endpoint: Endpoint
+    moved_from: int | None = None
+    used_by: MinecraftServer | None = None
+    """The server that has the previous port, ``None`` if it's something else."""
+
+
+def claim_port(server: MinecraftServer) -> PortClaim:
+    """Choose the port for a start and reserve it, moving the server if it's taken. Blocking.
+
+    The server keeps its port unless another server runs on it or another program
+    uses it. The new port is saved, so the address stays the same from then on.
+    Servers that share a port but never run together are left alone. The router has
+    no say: the external port can be another one (see :mod:`~mcsc_gui.core.port_mapping`).
+    """
+    with _ports_lock:
+        endpoint = server_endpoint(server)
+        used_by = _port_user(server, endpoint.port)
+        claim = PortClaim(endpoint)
+        if used_by is not None or not _wait_port_free(endpoint):
+            port = ports.next_free_port(
+                endpoint.port + 1, taken=_other_ports(server), host=endpoint.host)
+            if port is None:
+                logger.warning(f"No free port for server {server.id}")
+            else:
+                set_port(server, port)
+                claim = PortClaim(Endpoint(endpoint.host, port), endpoint.port, used_by)
+        elif not server.has_server_properties and endpoint.port != ports.DEFAULT_PORT:
+            # First start: without the file Minecraft would use 25565
+            set_port(server, endpoint.port)
+        _run_endpoints[server.id] = claim.endpoint
+        _claiming_port.add(server.id)
+        return claim
+
+
+async def _claim_port(server: MinecraftServer) -> None:
+    """:func:`claim_port` and tell the user if the port changed. Never raises."""
+    try:
+        claim = await asyncio.to_thread(claim_port, server)
+    except Exception:  # pylint: disable=broad-exception-caught
+        _run_endpoints.pop(server.id, None)
+        logger.exception(f"Can't choose the port of server {server.id}")
+        return
+    if claim.moved_from is None:
+        return
+    logger.info(f"Server {server.id} moved from port {claim.moved_from} to "
+                f"{claim.endpoint.port}")
+    if claim.used_by is not None:
+        message = _("Port {old} is used by server '{other}': '{name}' now uses port {port}",
+                    old=claim.moved_from, other=claim.used_by.name, name=server.name,
+                    port=claim.endpoint.port)
+    else:
+        message = _("Port {old} is already in use: '{name}' now uses port {port}",
+                    old=claim.moved_from, name=server.name, port=claim.endpoint.port)
+    notify_warning(message)
+    _fire(_updated_callbacks, server)
+
+
+# ---------------------------------------------------- access from outside
+
+
+# Why a port isn't open on the router (dialog and notifications)
+MAPPING_MESSAGES: dict[MappingState, str] = {
+    MappingState.OPENING: "Opening the port on the router…",
+    MappingState.OPEN: "Port {port} is open. It closes when the server stops.",
+    MappingState.CLOSING: "Closing the port on the router…",
+    MappingState.LOCAL_ONLY: "Only this PC can connect: server-ip is set to this PC in "
+                             "server.properties.",
+    MappingState.NO_ROUTER: "No router with UPnP found. Turn UPnP on in the router settings, or "
+                            "open port {port} there by hand.",
+    MappingState.CONFLICT: "Another device or program took port {port} on the router. MCSC is "
+                           "looking for another one.",
+    MappingState.REFUSED: "The router refused every port MCSC tried. Your provider may not allow "
+                          "it on this connection: ask for a public IP address of your own.",
+    MappingState.CGNAT: "The port can't be opened on this connection: the router doesn't have "
+                        "a public address of its own (the provider shares it, there's a second "
+                        "router, or a VPN is on). Ask your provider for a public IP address.",
+    MappingState.NO_LEASE: "The router can only open ports permanently: MCSC doesn't do it, "
+                           "because the port could stay open with the server off.",
+    MappingState.FAILED: "The router didn't open the port. MCSC tries again every minute.",
+    MappingState.CLOSE_FAILED: "The router didn't confirm that port {port} is closed. MCSC "
+                               "keeps trying; check the router settings if this doesn't go away.",
+}
+_MAPPING_PROBLEMS = (
+    MappingState.LOCAL_ONLY, MappingState.NO_ROUTER, MappingState.CONFLICT, MappingState.CGNAT,
+    MappingState.NO_LEASE, MappingState.FAILED, MappingState.REFUSED,
+)
+
+
+def mapping_message(status: MappingStatus) -> str | None:
+    """Translated description of a port mapping, ``None`` when there's nothing to say."""
+    message = MAPPING_MESSAGES.get(status.state)
+    return None if message is None else _(message, port=status.port or "")
+
+
+def upnp_enabled(server: MinecraftServer) -> bool:
+    """True if the port is opened on the router while the server runs (off by default)."""
+    return prefs.get(server.id, UPNP_PREF, False) is True
+
+
+async def set_upnp(server: MinecraftServer, enabled: bool) -> None:
+    """Turn the port on the router on or off; on a running server it applies at once."""
+    await asyncio.to_thread(prefs.set, server.id, UPNP_PREF, True if enabled else None)
+    if enabled and server.state is ServerState.RUNNING:
+        _open_router_port(server)
+    elif not enabled:
+        port_mapping.request_close(server.id)
+    _fire(_updated_callbacks, server)
+
+
+def _open_router_port(server: MinecraftServer) -> None:
+    """Keep the port of a running server open on the router (bridge loop)."""
+    endpoint = _run_endpoints.get(server.id)
+    preferred = None if endpoint is None else _remembered_port(server, endpoint.port)
+    port_mapping.request_open(server, endpoint, preferred=preferred)
+
+
+def _remembered_port(server: MinecraftServer, port: int) -> int | None:
+    """External port the server got while it was on ``port``, ``None`` if it was the same."""
+    saved = prefs.get(server.id, UPNP_PORT_PREF)
+    if isinstance(saved, list) and len(saved) == 2 and saved[0] == port:
+        return ports.parse_port(saved[1], port)
+    return None
+
+
+def _remember_external_port(server_id: str, external: int) -> None:
+    server = find_server(server_id)
+    endpoint = _run_endpoints.get(server_id)
+    if server is None or endpoint is None:
+        return
+    value = None if external == endpoint.port else [endpoint.port, external]
+    if prefs.get(server_id, UPNP_PORT_PREF) != value:
+        try:
+            prefs.set(server_id, UPNP_PORT_PREF, value)
+        except OSError as e:
+            logger.warning(f"Can't save the external port: {type(e).__name__}")
+
+
+def external_port(server: MinecraftServer) -> int:
+    """Port friends use from the internet. Blocking.
+
+    It may differ from the server's only when MCSC opens it on the router.
+    """
+    status = port_mapping.status(server.id)
+    if status.state is MappingState.OPEN and status.port is not None:
+        return status.port
+    port = current_endpoint(server).port
+    return (_remembered_port(server, port) or port) if upnp_enabled(server) else port
+
+
+def is_offline_mode(server: MinecraftServer) -> bool:
+    """True if players aren't verified (``online-mode=false``): anyone can use any name."""
+    value = ports.read_properties(server).get("online-mode", "true")
+    return value.strip().lower() == "false"
+
+
+def ports_open() -> bool:
+    """True while a port is open on the router or isn't confirmed closed."""
+    return port_mapping.is_any_open()
+
+
+def internet_address(server: MinecraftServer) -> str | None:
+    """``ip:port`` to join from the internet, ``None`` until the user looked it up."""
+    address = external_access.known_public_ip()
+    return None if address is None else f"{address}:{external_port(server)}"
+
+
+async def check_access(server: MinecraftServer) -> external_access.CheckResult:
+    """Ask the external service if the server can be reached from the internet."""
+    try:
+        address = await external_access.public_ip()
+    except external_access.PublicIpError as e:
+        logger.warning(f"Can't read the public address: {e}")
+        result = external_access.unknown_result(server.id)
+    else:
+        port = await asyncio.to_thread(external_port, server)
+        result = await external_access.check_server(server.id, address, port)
+    await _send_event("external_access", {"action": "check", "result": str(result.state)})
+    return result
+
+
+_background: set[asyncio.Future] = set()
+
+
+def _on_port_mapping(server_id: str, status: MappingStatus) -> None:
+    """Port mapping listener (bridge loop): notifications and telemetry, once per run."""
+    state = status.state
+    if state is MappingState.OFF:
+        _mapping_reported.difference_update([r for r in _mapping_reported if r[0] == server_id])
+        return
+    external_access.forget_check(server_id)
+    if state is MappingState.OPEN and status.port is not None:
+        _remember_external_port(server_id, status.port)
+    if (server_id, state) in _mapping_reported:
+        return
+    if state is MappingState.CLOSE_FAILED:
+        _mapping_reported.add((server_id, state))
+        notify_warning(mapping_message(status))
+        return
+    if state is not MappingState.OPEN and state not in _MAPPING_PROBLEMS:
+        return
+    _mapping_reported.add((server_id, state))
+    server = find_server(server_id)
+    if state is not MappingState.OPEN and server is not None:
+        notify_warning(f"{server.name}: {mapping_message(status)}")
+    task = asyncio.ensure_future(
+        _send_event("external_access", {"action": "upnp_open", "result": str(state)}))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+port_mapping.add_listener(_on_port_mapping)
+
+
+async def close_leftover_ports() -> None:
+    """Close the ports a crash left open on the router (call at startup). Doesn't contact
+    the router if there are none."""
+    await port_mapping.cleanup_leftovers()
+
+
+# ------------------------------------------------------- auto start (run)
 
 
 def auto_start_candidates() -> list[MinecraftServer]:
@@ -1167,12 +1505,21 @@ def server_size(server: MinecraftServer) -> int:
     return total
 
 
+def suggest_clone_port(source: MinecraftServer) -> int:
+    """Port of a copy of ``source``: the first free one after its own. Blocking."""
+    endpoint = current_endpoint(source)
+    with _ports_lock:
+        return ports.next_free_port(endpoint.port + 1, taken=_other_ports(),
+                                    host=endpoint.host) or endpoint.port
+
+
 async def clone_server(source: MinecraftServer, name: str, ram_gb: int,
                        accept_eula: bool) -> MinecraftServer:
     """Copy a stopped server (files and settings, not its backups) into a new server.
 
-    The copy has a new id and folder and keeps type, version, port, address,
-    Java and JVM arguments and the automatic backup override of ``source``.
+    The copy has a new id and folder and keeps type, version, address, Java and
+    JVM arguments and the automatic backup override of ``source``. It gets a port
+    of its own, so both can run together, and its port is not opened on the router.
     ``source`` is busy ("clone") for the whole copy; on failure nothing is left
     on disk or in the registry.
     """
@@ -1195,6 +1542,11 @@ async def clone_server(source: MinecraftServer, name: str, ram_gb: int,
         set_server_backup_policy(server, policy)
     if not player_tracking_enabled(source):
         prefs.set(server.id, PLAYER_TRACKING_PREF, False)
+    try:
+        # The copy still has the source's port here
+        await asyncio.to_thread(lambda: set_port(server, suggest_clone_port(server)))
+    except (OSError, ValueError) as e:  # not fatal: it moves when they run together
+        logger.warning(f"Can't change the port of server {server.id}: {type(e).__name__}")
     logger.info(f"Cloned server {source.id} into {server.id}")
     _attach(server)
     _fire(_added_callbacks, server)
@@ -1545,7 +1897,5 @@ def check_java(server: MinecraftServer, java_path: str) -> JavaRuntime:
 
 def connection_address(server: MinecraftServer) -> str:
     """Address players on the local network use to join (``ip:port``)."""
-    host = server.config.address
-    if not host or host in ("0.0.0.0", "::"):
-        host = local_ip_address() or "localhost"
-    return f"{host}:{server.config.port}"
+    endpoint = current_endpoint(server)
+    return f"{endpoint.host or local_ip_address() or 'localhost'}:{endpoint.port}"

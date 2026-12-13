@@ -34,6 +34,7 @@ from typing import Any, Literal
 from mcsc import MinecraftServer
 
 from mcsc_gui.core import ansi
+from mcsc_gui.core.ports import endpoint_from, parse_port, read_properties
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,6 @@ POLL_INTERVAL = 5.0  # seconds between two polls of a running server
 QUERY_TIMEOUT = 1.0  # seconds before a query (or a status ping) gives up
 POKE_DEBOUNCE = 0.5  # seconds: a burst of join/leave lines gives one extra poll
 
-DEFAULT_PORT = 25565
 LOCAL_HOST = "127.0.0.1"
 # server.properties keys the app manages while tracking is on
 QUERY_KEYS = ("enable-query", "query.port")
@@ -86,19 +86,6 @@ def _sorted_names(names: Any) -> tuple[str, ...]:
 # --------------------------------------------------------- server.properties
 
 
-def _port(value: Any, default: int = DEFAULT_PORT) -> int:
-    try:
-        port = int(str(value).strip())
-    except (TypeError, ValueError):
-        return default
-    return port if 0 < port < 65536 else default
-
-
-def server_port(properties: dict[str, str]) -> int:
-    """The game port in ``server.properties`` (25565 when missing)."""
-    return _port(properties.get("server-port", DEFAULT_PORT))
-
-
 def ensure_query_enabled(server: MinecraftServer) -> bool:
     """Set ``enable-query=true`` and ``query.port=<server-port>``. Blocking.
 
@@ -107,7 +94,7 @@ def ensure_query_enabled(server: MinecraftServer) -> bool:
     other key is left as it is. Returns True if the file changed.
     """
     properties = dict(server.read_properties())
-    port = server_port(properties) if properties else _port(server.config.port)
+    port = endpoint_from(server, properties).port
     wanted = {"enable-query": "true", "query.port": str(port)}
     if all(properties.get(k, "").strip().lower() == v for k, v in wanted.items()):
         return False
@@ -122,17 +109,10 @@ def ensure_query_enabled(server: MinecraftServer) -> bool:
 
 def query_target(server: MinecraftServer) -> tuple[str, int, int]:
     """``(host, query port, game port)`` to poll a local server. Blocking."""
-    try:
-        properties = server.read_properties()
-    except (OSError, ValueError) as e:
-        logger.warning(f"Can't read server.properties of server {server.id}: {e}")
-        properties = {}
-    game_port = server_port(properties) if properties else _port(server.config.port)
-    query_port = _port(properties.get("query.port"), game_port)
-    host = (properties.get("server-ip") or "").strip() or server.config.address or ""
-    if not host or host in ("0.0.0.0", "::", "default"):
-        host = LOCAL_HOST
-    return host, query_port, game_port
+    properties = read_properties(server)
+    endpoint = endpoint_from(server, properties)
+    query_port = parse_port(properties.get("query.port"), endpoint.port)
+    return endpoint.host or LOCAL_HOST, query_port, endpoint.port
 
 
 # --------------------------------------------------------------- polling

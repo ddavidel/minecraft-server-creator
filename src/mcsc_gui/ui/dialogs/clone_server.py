@@ -82,12 +82,8 @@ class CloneServerDialog(OverlayDialog):
 
         self.size_label = label(_("Size to copy: calculating…"), "caption")
         self.body.addWidget(self.size_label)
-        self.port_warning = label(
-            _("The copy uses port {port}, like '{name}': don't run them at the same time.",
-              port=config.port, name=server.name), "caption", wrap=True)
-        self.port_warning.setTextFormat(Qt.TextFormat.PlainText)
-        self.port_warning.setStyleSheet(f"color: {TOKENS.palette.warning_text};")
-        self.body.addWidget(self.port_warning)
+        self.port_note = label("", "caption", wrap=True)
+        self.body.addWidget(self.port_note)
 
         self.cancel_button = self.add_button(button(_("Cancel"), "close"))
         self.clone_button = self.add_button(button(_("Clone"), "content_copy",
@@ -104,8 +100,13 @@ class CloneServerDialog(OverlayDialog):
         def not_measured(_error: Exception) -> None:
             self.size_label.hide()
 
+        def port_chosen(port: int) -> None:
+            self.port_note.setText(_("The copy gets its own port ({port}), so both servers can "
+                                     "run at the same time.", port=port))
+
         run_blocking(measure, server, on_success=measured, on_error=not_measured,
                      show_errors=False)
+        run_blocking(sm.suggest_clone_port, server, on_success=port_chosen, show_errors=False)
 
     def _update_enabled(self) -> None:
         self.clone_button.setEnabled(self.eula.isChecked() and not self.busy)

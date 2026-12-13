@@ -225,7 +225,7 @@ def test_clone_dialog_defaults(qtbot, host, bridge, registry, make_server):
     assert dialog.name.widget.text() == "Survival (2)"
     assert dialog.ram.value() == 3
     assert not dialog.eula.isChecked() and not dialog.clone_button.isEnabled()
-    assert "25570" in dialog.port_warning.text() and "Survival" in dialog.port_warning.text()
+    qtbot.waitUntil(lambda: "25571" in dialog.port_note.text(), timeout=2000)
     assert dialog.size_label.text() == "Size to copy: 3.0 MB"
 
 
