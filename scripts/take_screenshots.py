@@ -225,7 +225,7 @@ def main() -> int:
         (2500, lambda: shot("server")),
         (100, lambda: window.navigator.to_editor(running.id, "server.properties")),
         (1500, lambda: shot("editor")),
-        (100, window.navigator.to_dashboard),
+        (100, window.navigator.to_servers),
         (800, window.open_create_dialog),
         (1500, lambda: shot("new-server")),
         (100, app.quit),

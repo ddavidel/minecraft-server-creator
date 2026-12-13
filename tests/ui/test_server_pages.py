@@ -18,9 +18,9 @@ from mcsc_gui.ui.navigator import (
     BACKUPS,
     CONFIGURATION,
     CONSOLE,
-    DASHBOARD,
     EDITOR,
     SERVER,
+    SERVERS,
     SERVER_SETTINGS,
     Navigator,
     Route,
@@ -81,12 +81,12 @@ def test_sections_are_siblings_and_the_editor_is_pushed(qtbot):
     navigator.to_server("s")
     navigator.to_section("s", BACKUPS)
     navigator.to_section("s", CONFIGURATION)
-    assert navigator.history == [Route(DASHBOARD), Route(CONFIGURATION, ("s",))]
+    assert navigator.history == [Route(SERVERS), Route(CONFIGURATION, ("s",))]
     navigator.to_editor("s", "server.properties")
     navigator.back()
     assert navigator.current_route == Route(CONFIGURATION, ("s",))
     navigator.back()
-    assert navigator.current_route == Route(DASHBOARD)
+    assert navigator.current_route == Route(SERVERS)
     with pytest.raises(ValueError):
         navigator.to_section("s", EDITOR)
 
@@ -94,7 +94,7 @@ def test_sections_are_siblings_and_the_editor_is_pushed(qtbot):
 def test_section_of():
     assert section_of(Route(SERVER, ("s",))) == SERVER
     assert section_of(Route(EDITOR, ("s", "x"))) == CONFIGURATION
-    assert section_of(Route(DASHBOARD)) is None
+    assert section_of(Route(SERVERS)) is None
 
 
 def receivers(events: ServerEvents) -> int:
@@ -116,7 +116,7 @@ def test_switching_sections_50_times_leaves_no_listeners(qtbot, server, events):
     for _ in range(50):
         for section in pages:
             navigator.to_section(server.id, section)
-        navigator.to_dashboard()
+        navigator.to_servers()
     qtbot.wait(10)
     gc.collect()
     assert receivers(events) == baseline
@@ -490,6 +490,11 @@ def test_main_window_sidebar_follows_server_pages(qtbot, bridge, tmp_path, make_
         window = MainWindow(events, bridge, native_title_bar=True)
         qtbot.addWidget(window)
         try:
+            # The app opens on the Servers page
+            assert window.navigator.current_page is window.servers_page
+            assert window.title_bar.title_label.text() == "Servers"
+            assert window.sidebar.servers_button.text().strip() == "Servers"
+            assert window.sidebar.servers_button.isChecked()
             assert not window.sidebar.showing_server
             window.navigator.to_server(server.id)
             assert isinstance(window.navigator.current_page, ServerOverviewPage)
@@ -505,13 +510,13 @@ def test_main_window_sidebar_follows_server_pages(qtbot, bridge, tmp_path, make_
             assert window.sidebar.section_buttons[CONFIGURATION].isChecked()
 
             window.sidebar.back_button.click()
-            assert window.navigator.current_route == Route(DASHBOARD)
+            assert window.navigator.current_route == Route(SERVERS)
             assert not window.sidebar.showing_server
         finally:
             events.close()
 
 
-def test_main_window_dashboard_menu_and_clone(qtbot, bridge, tmp_path, make_server, prefs):
+def test_main_window_servers_page_menu_and_clone(qtbot, bridge, tmp_path, make_server, prefs):
     from mcsc import ServerManager  # pylint: disable=import-outside-toplevel
 
     from mcsc_gui.ui.dialogs.clone_server import CloneServerDialog  # pylint: disable=import-outside-toplevel
@@ -527,16 +532,16 @@ def test_main_window_dashboard_menu_and_clone(qtbot, bridge, tmp_path, make_serv
         window = MainWindow(events, bridge, native_title_bar=True)
         qtbot.addWidget(window)
         try:
-            window.dashboard.edit_server.emit(server.id)
+            window.servers_page.edit_server.emit(server.id)
             assert window.navigator.current_route == Route(SERVER_SETTINGS, (server.id,))
-            window.navigator.to_dashboard()
+            window.navigator.to_servers()
 
-            window.dashboard.delete_server.emit(server.id)
+            window.servers_page.delete_server.emit(server.id)
             dialogs = window.findChildren(DeleteServerDialog)
             assert len(dialogs) == 1 and dialogs[0].server is server
             dialogs[0].reject()
 
-            window.dashboard.clone_server.emit(server.id)
+            window.servers_page.clone_server.emit(server.id)
             dialogs = window.findChildren(CloneServerDialog)
             assert len(dialogs) == 1 and dialogs[0].server is server
             dialog = dialogs[0]
@@ -544,7 +549,7 @@ def test_main_window_dashboard_menu_and_clone(qtbot, bridge, tmp_path, make_serv
             with qtbot.waitSignal(dialog.closed, timeout=2000):
                 events.server_removed.emit(server.id)
 
-            window.dashboard.clone_server.emit("missing")  # ignored
+            window.servers_page.clone_server.emit("missing")  # ignored
         finally:
             events.close()
 
@@ -581,7 +586,7 @@ def test_main_window_switches_language_without_restart(qtbot, bridge, tmp_path, 
             assert window.sidebar.section_buttons[BACKUPS].isChecked()
             assert window.title_bar.title_label.text() == "Test · Backup"
             window.navigator.back()
-            assert window.navigator.current_route == Route(DASHBOARD)
+            assert window.navigator.current_route == Route(SERVERS)
 
             # Nothing changed: no rebuild
             sidebar = window.sidebar

@@ -1285,7 +1285,7 @@ async def close_leftover_ports() -> None:
 
 
 def auto_start_candidates() -> list[MinecraftServer]:
-    """The servers to start when the app opens, in dashboard order."""
+    """The servers to start when the app opens, in the order of the Servers page."""
     return [s for s in get_servers() if server_auto_start(s)]
 
 

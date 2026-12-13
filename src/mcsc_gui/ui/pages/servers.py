@@ -1,4 +1,4 @@
-"""Dashboard: the user's servers as a responsive grid of cards (US1)."""
+"""Servers page: the user's servers as a responsive grid of cards (US1)."""
 
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ class ResponsiveGrid(QWidget):
         self._relayout()
 
 
-class DashboardPage(QWidget):
+class ServersPage(QWidget):
     """Persistent page. Updates itself from :class:`ServerEvents` (no refresh button)."""
 
     open_server = Signal(str)

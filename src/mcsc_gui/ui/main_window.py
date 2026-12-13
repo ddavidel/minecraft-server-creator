@@ -58,23 +58,23 @@ from mcsc_gui.ui.navigator import (
     BACKUPS,
     CONFIGURATION,
     CONSOLE,
-    DASHBOARD,
     EDITOR,
     SERVER,
     SERVER_SETTINGS,
+    SERVERS,
     Navigator,
     Route,
     section_of,
 )
 from mcsc_gui.ui.pages.config_editor import ConfigEditorPage
 from mcsc_gui.ui.pages.server_addons import ServerAddonsPage
-from mcsc_gui.ui.pages.dashboard import DashboardPage
 from mcsc_gui.ui.pages.server_backups import ServerBackupsPage
 from mcsc_gui.ui.pages.server_base import ServerPage
 from mcsc_gui.ui.pages.server_configuration import ServerConfigurationPage
 from mcsc_gui.ui.pages.server_console import ServerConsolePage
 from mcsc_gui.ui.pages.server_overview import ServerOverviewPage
 from mcsc_gui.ui.pages.server_settings import ServerSettingsPage
+from mcsc_gui.ui.pages.servers import ServersPage
 from mcsc_gui.ui.server_events import ServerEvents
 from mcsc_gui.ui.tasks import run_blocking, run_task
 from mcsc_gui.ui.theme.tokens import TOKENS
@@ -184,7 +184,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- shell
 
     def _build_shell(self) -> None:
-        """Sidebar, title bar, page stack and dashboard, with their texts translated now."""
+        """Sidebar, title bar, page stack and Servers page, with their texts translated now."""
         root = self.centralWidget()
         shell = QWidget(root)
         shell.setObjectName("Shell")
@@ -205,19 +205,19 @@ class MainWindow(QMainWindow):
         content.addWidget(self.stack, 1)
         layout.addLayout(content, 1)
 
-        self.dashboard = DashboardPage(self.events)
-        self.navigator = Navigator(self.stack, self.dashboard, self._create_page, shell)
+        self.servers_page = ServersPage(self.events)
+        self.navigator = Navigator(self.stack, self.servers_page, self._create_page, shell)
         self.navigator.page_changed.connect(self._on_page_changed)
 
-        self.dashboard.open_server.connect(self.navigator.to_server)
-        self.dashboard.new_server_requested.connect(self.open_create_dialog)
-        self.dashboard.import_server_requested.connect(self.open_import_dialog)
-        self.dashboard.edit_server.connect(
+        self.servers_page.open_server.connect(self.navigator.to_server)
+        self.servers_page.new_server_requested.connect(self.open_create_dialog)
+        self.servers_page.import_server_requested.connect(self.open_import_dialog)
+        self.servers_page.edit_server.connect(
             lambda server_id: self.navigator.to_section(server_id, SERVER_SETTINGS))
-        self.dashboard.clone_server.connect(self._clone_from_dashboard)
-        self.dashboard.update_server_version.connect(self._update_version_from_dashboard)
-        self.dashboard.delete_server.connect(self._delete_from_dashboard)
-        self.sidebar.dashboard_clicked.connect(self.navigator.to_dashboard)
+        self.servers_page.clone_server.connect(self._clone_from_servers_page)
+        self.servers_page.update_server_version.connect(self._update_version_from_servers_page)
+        self.servers_page.delete_server.connect(self._delete_from_servers_page)
+        self.sidebar.servers_clicked.connect(self.navigator.to_servers)
         self.sidebar.section_clicked.connect(self.navigator.to_section)
         self.sidebar.new_server_clicked.connect(self.open_create_dialog)
         self.sidebar.updates_clicked.connect(self.on_updates_clicked)
@@ -234,7 +234,7 @@ class MainWindow(QMainWindow):
         shell.lower()  # under the toasts, the size grip and any open dialog
         shell.show()  # now, not at the next event loop pass (the window may be visible)
         self._shell = shell
-        self._on_page_changed(DASHBOARD)
+        self._on_page_changed(SERVERS)
 
     def rebuild_ui(self) -> None:
         """Rebuild the shell (e.g. in the new language) and reopen the current page.
@@ -253,7 +253,7 @@ class MainWindow(QMainWindow):
         self.navigator.dispose()
         old_shell.hide()
         self._root_layout.removeWidget(old_shell)
-        old_shell.deleteLater()  # the dashboard and the navigator with it
+        old_shell.deleteLater()  # the Servers page and the navigator with it
         self._build_shell()
         self._restore_route(route)
         self.ui_rebuilt.emit()
@@ -334,15 +334,15 @@ class MainWindow(QMainWindow):
 
     def _set_title(self, title: str) -> None:
         self.title_bar.set_title(title)
-        dashboard = self.navigator.current_route.kind == DASHBOARD
-        self.setWindowTitle(APP_TITLE if dashboard else f"{title} — {APP_TITLE}")
+        on_servers = self.navigator.current_route.kind == SERVERS
+        self.setWindowTitle(APP_TITLE if on_servers else f"{title} — {APP_TITLE}")
 
     def _on_page_changed(self, kind: str) -> None:
         if self._rebuild_pending:
             # The page with unsaved changes was left: rebuild now (not inside the navigation)
             QTimer.singleShot(0, self._rebuild_if_pending)
         page = self.navigator.current_page
-        self._set_title(page.page_title() if hasattr(page, "page_title") else _("Dashboard"))
+        self._set_title(page.page_title() if hasattr(page, "page_title") else _("Servers"))
         self.title_bar.set_back_visible(self.navigator.can_go_back)
         route = self.navigator.current_route
         section = section_of(route)
@@ -351,7 +351,7 @@ class MainWindow(QMainWindow):
             self.sidebar.show_server(server, section)
         else:
             self.sidebar.show_app_menu()
-            self.sidebar.set_active("dashboard" if kind == DASHBOARD else None)
+            self.sidebar.set_active("servers" if kind == SERVERS else None)
 
     def _rebuild_if_pending(self) -> None:
         if self._rebuild_pending:
@@ -360,7 +360,7 @@ class MainWindow(QMainWindow):
     def _on_server_removed(self, server_id: str) -> None:
         route = self.navigator.current_route
         if section_of(route) and route.args and route.args[0] == server_id:
-            self.navigator.to_dashboard()
+            self.navigator.to_servers()
 
     # ----------------------------------------------------------- dialogs
 
@@ -377,10 +377,10 @@ class MainWindow(QMainWindow):
         self.open_dialog(dialog)
 
     def _on_server_created(self, server_id: str, start: bool) -> None:
-        """Back to the dashboard, or start the new server and follow its install in the console."""
+        """Back to the Servers page, or start the new server and follow its install."""
         server = sm.find_server(server_id) if start else None
         if server is None:
-            self.navigator.to_dashboard()
+            self.navigator.to_servers()
             return
         self.navigator.to_section(server_id, CONSOLE)
         run_task(sm.start_server(server))
@@ -394,7 +394,7 @@ class MainWindow(QMainWindow):
 
     def open_delete_dialog(self, server) -> None:
         dialog = DeleteServerDialog(self, server)
-        dialog.deleted.connect(lambda _id: self.navigator.to_dashboard())
+        dialog.deleted.connect(lambda _id: self.navigator.to_servers())
         self.open_dialog(dialog)
 
     def open_clone_dialog(self, server, *, open_copy: bool = False) -> None:
@@ -427,17 +427,17 @@ class MainWindow(QMainWindow):
         dialog.closed.connect(lambda: self.events.server_removed.disconnect(removed))
         self.open_dialog(dialog)
 
-    def _update_version_from_dashboard(self, server_id: str) -> None:
+    def _update_version_from_servers_page(self, server_id: str) -> None:
         server = sm.find_server(server_id)
         if server is not None:
             self.open_update_version_dialog(server)
 
-    def _clone_from_dashboard(self, server_id: str) -> None:
+    def _clone_from_servers_page(self, server_id: str) -> None:
         server = sm.find_server(server_id)
         if server is not None:
             self.open_clone_dialog(server)
 
-    def _delete_from_dashboard(self, server_id: str) -> None:
+    def _delete_from_servers_page(self, server_id: str) -> None:
         server = sm.find_server(server_id)
         if server is not None:
             self.open_delete_dialog(server)
