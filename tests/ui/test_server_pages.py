@@ -18,6 +18,7 @@ from mcsc_gui.ui.navigator import (
     BACKUPS,
     CONFIGURATION,
     CONSOLE,
+    DASHBOARD,
     EDITOR,
     SERVER,
     SERVERS,
@@ -77,7 +78,7 @@ def open_page(qtbot, page):
 def test_sections_are_siblings_and_the_editor_is_pushed(qtbot):
     stack = QStackedWidget()
     qtbot.addWidget(stack)
-    navigator = Navigator(stack, QWidget(), lambda route: QWidget(), animate=False)
+    navigator = Navigator(stack, {SERVERS: QWidget()}, lambda route: QWidget(), animate=False)
     navigator.to_server("s")
     navigator.to_section("s", BACKUPS)
     navigator.to_section("s", CONFIGURATION)
@@ -89,6 +90,30 @@ def test_sections_are_siblings_and_the_editor_is_pushed(qtbot):
     assert navigator.current_route == Route(SERVERS)
     with pytest.raises(ValueError):
         navigator.to_section("s", EDITOR)
+
+
+def test_back_goes_to_the_root_page_the_server_was_opened_from(qtbot):
+    stack = QStackedWidget()
+    qtbot.addWidget(stack)
+    dashboard, servers = QWidget(), QWidget()
+    navigator = Navigator(stack, {DASHBOARD: dashboard, SERVERS: servers},
+                          lambda route: QWidget(), animate=False)
+    assert navigator.current_page is dashboard and not navigator.can_go_back
+    navigator.to_server("s")
+    navigator.to_section("s", BACKUPS)
+    navigator.back()
+    assert navigator.current_page is dashboard
+
+    navigator.to_servers()
+    assert navigator.current_page is servers and not navigator.can_go_back
+    navigator.to_server("s")
+    navigator.back()
+    assert navigator.current_page is servers
+    navigator.reload()  # the root pages are never recreated
+    navigator.dispose()
+    assert navigator.current_page is servers
+    navigator.to_dashboard()
+    assert stack.count() == 2
 
 
 def test_section_of():
@@ -111,7 +136,7 @@ def test_switching_sections_50_times_leaves_no_listeners(qtbot, server, events):
              BACKUPS: lambda: ServerBackupsPage(server, events, backups=lambda _s: [])}
     stack = QStackedWidget()
     qtbot.addWidget(stack)
-    navigator = Navigator(stack, QWidget(), lambda route: pages[route.kind](), animate=False)
+    navigator = Navigator(stack, {SERVERS: QWidget()}, lambda route: pages[route.kind](), animate=False)
     baseline = receivers(events)
     for _ in range(50):
         for section in pages:
@@ -490,8 +515,15 @@ def test_main_window_sidebar_follows_server_pages(qtbot, bridge, tmp_path, make_
         window = MainWindow(events, bridge, native_title_bar=True)
         qtbot.addWidget(window)
         try:
-            # The app opens on the Servers page
+            # The app opens on the Dashboard
+            assert window.navigator.current_page is window.dashboard_page
+            assert window.title_bar.title_label.text() == "Dashboard"
+            assert window.sidebar.dashboard_button.isChecked()
+            assert not window.sidebar.servers_button.isChecked()
+
+            window.sidebar.servers_button.click()
             assert window.navigator.current_page is window.servers_page
+            assert not window.sidebar.dashboard_button.isChecked()
             assert window.title_bar.title_label.text() == "Servers"
             assert window.sidebar.servers_button.text().strip() == "Servers"
             assert window.sidebar.servers_button.isChecked()
@@ -585,8 +617,15 @@ def test_main_window_switches_language_without_restart(qtbot, bridge, tmp_path, 
             assert isinstance(window.navigator.current_page, ServerBackupsPage)
             assert window.sidebar.section_buttons[BACKUPS].isChecked()
             assert window.title_bar.title_label.text() == "Test · Backup"
+            # "Back" still goes where the server was opened from
             window.navigator.back()
+            assert window.navigator.current_route == Route(DASHBOARD)
+
+            window.navigator.to_servers()
+            window.apply_settings({"language": "en", "native_title_bar": True})
             assert window.navigator.current_route == Route(SERVERS)
+            assert window.sidebar.servers_button.isChecked()
+            window.apply_settings({"language": "it", "native_title_bar": True})
 
             # Nothing changed: no rebuild
             sidebar = window.sidebar

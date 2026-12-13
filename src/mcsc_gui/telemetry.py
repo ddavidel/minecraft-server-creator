@@ -14,6 +14,7 @@ import requests
 
 from mcsc_gui.config.settings import TELEMETRY_API, TELEMETRY_DIR_PATH
 
+# Every event the app sends: a name that is missing here is never sent
 ALLOWED_EVENTS = {
     "app_start",
     "app_close",
@@ -26,6 +27,15 @@ ALLOWED_EVENTS = {
     "server_stop",
     "settings_change",
     "external_access",
+    "server_backup",
+    "server_restore",
+    "server_export",
+    "server_import",
+    "server_clone",
+    "server_update",
+    "addon_added",
+    "addon_removed",
+    "whats_new_shown",
 }
 
 

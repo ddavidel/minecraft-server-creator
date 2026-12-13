@@ -40,6 +40,8 @@ BACKUPS_DIR_PATH = os.path.join(DATA_DIR_PATH, "backups")
 SERVER_PREFS_PATH = os.path.join(DATA_DIR_PATH, "config", "server_prefs.json")
 # History of the server stats (players, CPU, RAM) for the trend charts (SQLite)
 STATS_DB_PATH = os.path.join(DATA_DIR_PATH, "stats.db")
+# What happened to the servers, shown in the Dashboard (SQLite)
+ACTIVITY_DB_PATH = os.path.join(DATA_DIR_PATH, "activity.db")
 
 # ACCESS FROM OUTSIDE (public address, reachability check, port opened on the router)
 # Asked only when the user opens the dialog or clicks Check (see the README privacy policy)

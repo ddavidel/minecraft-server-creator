@@ -5,12 +5,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from PySide6.QtCore import QEvent, Qt
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from mcsc_gui.ui.theme.icons import icon
 from mcsc_gui.ui.theme.tokens import TOKENS
 from mcsc_gui.ui.widgets.card import Card
 from mcsc_gui.ui.widgets.common import label
+from mcsc_gui.ui.widgets.meter import Meter
 from mcsc_gui.ui.widgets.sparkline import Sparkline
 
 
@@ -22,11 +23,16 @@ class StatTile(Card):
 
     With ``clickable=True`` the tile is a button (:attr:`clicked`): a trend icon
     shows in its header while hovered or focused.
+
+    With ``summary=True`` a muted text follows the value and a line of details is
+    under it (:meth:`set_summary`); with ``meter=True`` a :class:`Meter` replaces the
+    sparkline.
     """
 
     def __init__(self, icon_name: str, caption: str, unit: str = "",
                  color: str | None = None, parent: QWidget | None = None, *,
-                 row: bool = False, clickable: bool = False) -> None:
+                 row: bool = False, clickable: bool = False, summary: bool = False,
+                 meter: bool = False) -> None:
         super().__init__(parent, clickable=clickable, padding=TOKENS.spacing.md)
         self.unit = unit
         self.setToolTip(caption)
@@ -50,6 +56,16 @@ class StatTile(Card):
             self.value_label.setTextInteractionFlags(
                 Qt.TextInteractionFlag.TextSelectableByMouse)
         self.sparkline = Sparkline(color=color, parent=self)
+        self.meter = Meter(self)
+        self.sparkline.setVisible(not meter)
+        self.meter.setVisible(meter)
+        self.suffix_label = label("", "muted", parent=self)
+        self.detail_label = label("", "caption", parent=self)
+        self.detail_label.setTextFormat(Qt.TextFormat.PlainText)
+        # Long lists of names are cut instead of widening the tile
+        self.detail_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.suffix_label.setVisible(summary)
+        self.detail_label.setVisible(summary)
 
         if row:
             line = QHBoxLayout()
@@ -64,7 +80,15 @@ class StatTile(Card):
             self.layout_.addLayout(line)
         else:
             self.layout_.addLayout(head)
-            self.layout_.addWidget(self.value_label)
+            value = QHBoxLayout()
+            value.setSpacing(TOKENS.spacing.xs)
+            value.addWidget(self.value_label)
+            value.addWidget(self.suffix_label, 1, Qt.AlignmentFlag.AlignBottom)
+            self.layout_.addLayout(value)
+            self.layout_.addWidget(self.detail_label)
+            # Same height in every tile of a row, whatever is at the bottom
+            self.layout_.addStretch(1)
+            self.layout_.addWidget(self.meter)
             self.layout_.addWidget(self.sparkline)
         self.setAccessibleName(caption)
 
@@ -106,3 +130,11 @@ class StatTile(Card):
             text = f"{value:,.0f}" if value >= 100 else f"{value:,.1f}"
             self.value_label.setText(f"{text} {self.unit}".strip())
         self.sparkline.set_values(history)
+
+    def set_summary(self, value: str | None, suffix: str = "", detail: str = "") -> None:
+        """``value`` (``None``: unknown), the muted text after it and the line under it."""
+        self.value_label.setText("—" if value is None else value)
+        self.suffix_label.setText(suffix)
+        if detail != self.detail_label.text():
+            self.detail_label.setText(detail)
+            self.detail_label.setToolTip(detail)

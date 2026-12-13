@@ -86,6 +86,8 @@ def window():
 
 @step(1200)
 def servers():
+    shot("00_dashboard")
+    window().navigator.to_servers()
     shot("01_servers")
     card = window().servers_page.cards["s1"]
     card.start_button.click()

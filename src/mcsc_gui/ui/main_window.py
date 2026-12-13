@@ -58,6 +58,7 @@ from mcsc_gui.ui.navigator import (
     BACKUPS,
     CONFIGURATION,
     CONSOLE,
+    DASHBOARD,
     EDITOR,
     SERVER,
     SERVER_SETTINGS,
@@ -67,6 +68,7 @@ from mcsc_gui.ui.navigator import (
     section_of,
 )
 from mcsc_gui.ui.pages.config_editor import ConfigEditorPage
+from mcsc_gui.ui.pages.dashboard import DashboardPage
 from mcsc_gui.ui.pages.server_addons import ServerAddonsPage
 from mcsc_gui.ui.pages.server_backups import ServerBackupsPage
 from mcsc_gui.ui.pages.server_base import ServerPage
@@ -184,7 +186,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------- shell
 
     def _build_shell(self) -> None:
-        """Sidebar, title bar, page stack and Servers page, with their texts translated now."""
+        """Sidebar, title bar, page stack and root pages, with their texts translated now."""
         root = self.centralWidget()
         shell = QWidget(root)
         shell.setObjectName("Shell")
@@ -205,9 +207,19 @@ class MainWindow(QMainWindow):
         content.addWidget(self.stack, 1)
         layout.addLayout(content, 1)
 
+        self.dashboard_page = DashboardPage(self.events)
         self.servers_page = ServersPage(self.events)
-        self.navigator = Navigator(self.stack, self.servers_page, self._create_page, shell)
+        self.navigator = Navigator(
+            self.stack, {DASHBOARD: self.dashboard_page, SERVERS: self.servers_page},
+            self._create_page, shell)
         self.navigator.page_changed.connect(self._on_page_changed)
+
+        self.dashboard_page.section_requested.connect(self.navigator.to_section)
+        self.dashboard_page.servers_requested.connect(self.navigator.to_servers)
+        self.dashboard_page.new_server_requested.connect(self.open_create_dialog)
+        self.dashboard_page.import_server_requested.connect(self.open_import_dialog)
+        self.dashboard_page.stop_all_requested.connect(self.stop_all_servers)
+        self.dashboard_page.update_requested.connect(self.open_update_dialog)
 
         self.servers_page.open_server.connect(self.navigator.to_server)
         self.servers_page.new_server_requested.connect(self.open_create_dialog)
@@ -217,6 +229,7 @@ class MainWindow(QMainWindow):
         self.servers_page.clone_server.connect(self._clone_from_servers_page)
         self.servers_page.update_server_version.connect(self._update_version_from_servers_page)
         self.servers_page.delete_server.connect(self._delete_from_servers_page)
+        self.sidebar.dashboard_clicked.connect(self.navigator.to_dashboard)
         self.sidebar.servers_clicked.connect(self.navigator.to_servers)
         self.sidebar.section_clicked.connect(self.navigator.to_section)
         self.sidebar.new_server_clicked.connect(self.open_create_dialog)
@@ -229,12 +242,13 @@ class MainWindow(QMainWindow):
         self.title_bar.set_maximized(self.isMaximized())
         if self._update_available:
             self.sidebar.set_update_available(True)
+            self.dashboard_page.set_update_available(True)
 
         self._root_layout.addWidget(shell)
         shell.lower()  # under the toasts, the size grip and any open dialog
         shell.show()  # now, not at the next event loop pass (the window may be visible)
         self._shell = shell
-        self._on_page_changed(SERVERS)
+        self._on_page_changed(DASHBOARD)
 
     def rebuild_ui(self) -> None:
         """Rebuild the shell (e.g. in the new language) and reopen the current page.
@@ -248,17 +262,19 @@ class MainWindow(QMainWindow):
             self._rebuild_pending = True
             return
         self._rebuild_pending = False
-        route = self.navigator.current_route
+        route, history = self.navigator.current_route, self.navigator.history
         old_shell = self._shell
         self.navigator.dispose()
         old_shell.hide()
         self._root_layout.removeWidget(old_shell)
-        old_shell.deleteLater()  # the Servers page and the navigator with it
+        old_shell.deleteLater()  # the root pages and the navigator with it
         self._build_shell()
-        self._restore_route(route)
+        self._restore_route(route, history[0])
         self.ui_rebuilt.emit()
 
-    def _restore_route(self, route: Route) -> None:
+    def _restore_route(self, route: Route, root: Route) -> None:
+        if root.kind == SERVERS:
+            self.navigator.to_servers()
         section = section_of(route)
         if section is None or not route.args or sm.find_server(route.args[0]) is None:
             return
@@ -281,6 +297,8 @@ class MainWindow(QMainWindow):
             self._set_native_title_bar(native)
         if language_changed or title_bar_changed:
             self.rebuild_ui()
+        else:  # the days of the backup reminder may have changed
+            self.dashboard_page.refresh()
 
     def _set_native_title_bar(self, native: bool) -> None:
         self.native_title_bar = native
@@ -334,8 +352,8 @@ class MainWindow(QMainWindow):
 
     def _set_title(self, title: str) -> None:
         self.title_bar.set_title(title)
-        on_servers = self.navigator.current_route.kind == SERVERS
-        self.setWindowTitle(APP_TITLE if on_servers else f"{title} — {APP_TITLE}")
+        on_root = not self.navigator.can_go_back
+        self.setWindowTitle(APP_TITLE if on_root else f"{title} — {APP_TITLE}")
 
     def _on_page_changed(self, kind: str) -> None:
         if self._rebuild_pending:
@@ -351,7 +369,7 @@ class MainWindow(QMainWindow):
             self.sidebar.show_server(server, section)
         else:
             self.sidebar.show_app_menu()
-            self.sidebar.set_active("servers" if kind == SERVERS else None)
+            self.sidebar.set_active(kind)
 
     def _rebuild_if_pending(self) -> None:
         if self._rebuild_pending:
@@ -569,6 +587,7 @@ class MainWindow(QMainWindow):
     def _set_update_available(self, available: bool, notify: bool = True) -> None:
         self._update_available = bool(available)
         self.sidebar.set_update_available(self._update_available)
+        self.dashboard_page.set_update_available(self._update_available)
         if available and notify:
             if self.tray is not None and not self.isVisible():
                 self.tray.notify(_("Update available"))
@@ -733,6 +752,7 @@ class MainWindow(QMainWindow):
         if self._shutting_down:
             return
         self._shutting_down = True
+        sm.begin_quit()
         self._update_on_exit = update
         logger.info("Shutting down the app...")
         if self.auto_start_future is not None:

@@ -46,8 +46,10 @@ LOCAL_HOST = "127.0.0.1"
 # server.properties keys the app manages while tracking is on
 QUERY_KEYS = ("enable-query", "query.port")
 
-# "Steve joined the game" / "Steve left the game" (vanilla, Paper, Forge)
-JOIN_LEAVE_PATTERN = re.compile(r"\]: (?:\S+) (?:joined|left) the game\s*$")
+# "Steve joined the game" / "Steve left the game" (vanilla, Paper, Forge). Chat lines
+# start with "<Steve>" or "[...]": a name with these characters is not a player.
+JOIN_LEAVE_PATTERN = re.compile(
+    r"\]: ([^\s<>\[\]]+)(?: \(formerly known as \S+\))? (joined|left) the game\s*$")
 
 Source = Literal["query", "status", "none"]
 
@@ -325,9 +327,15 @@ def poke(server_id: str) -> None:
         tracker.poke()
 
 
-def is_join_leave_line(line: str) -> bool:
+def parse_join_leave(line: str) -> tuple[str, bool] | None:
+    """``(player name, joined)`` of a join/leave console line, ``None`` for any other line."""
     # Paper colors join/leave messages: the codes would break the end-of-line match
-    return JOIN_LEAVE_PATTERN.search(ansi.strip(line)) is not None
+    match = JOIN_LEAVE_PATTERN.search(ansi.strip(line))
+    return None if match is None else (match[1], match[2] == "joined")
+
+
+def is_join_leave_line(line: str) -> bool:
+    return parse_join_leave(line) is not None
 
 
 def stop_all() -> None:

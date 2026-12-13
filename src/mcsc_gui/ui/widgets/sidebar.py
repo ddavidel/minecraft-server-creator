@@ -1,6 +1,6 @@
 """Navigation sidebar: logo, contextual entries, updates and settings at the bottom.
 
-On the Servers page it shows the app menu ("New server", "Servers"); on a server's
+On the Dashboard and Servers pages it shows the app menu; on a server's
 pages it shows that server (name, state) and its sections.
 """
 
@@ -28,8 +28,10 @@ from mcsc_gui.ui.navigator import (
     BACKUPS,
     CONFIGURATION,
     CONSOLE,
+    DASHBOARD,
     SERVER,
     SERVER_SETTINGS,
+    SERVERS,
 )
 from mcsc_gui.ui.theme.icons import icon
 from mcsc_gui.ui.theme.tokens import TOKENS
@@ -80,6 +82,7 @@ class _Logo(QWidget):
 
 class Sidebar(QFrame):
     section_clicked = Signal(str, str)  # server_id, section
+    dashboard_clicked = Signal()
     servers_clicked = Signal()
     new_server_clicked = Signal()
     updates_clicked = Signal()
@@ -110,16 +113,23 @@ class Sidebar(QFrame):
         app_layout.addWidget(self.new_server_button)
         app_layout.addSpacing(s.md)
         app_layout.addWidget(label(_("MENU"), "overline"))
+        self.dashboard_button = self._nav(_("Dashboard"), "space_dashboard")
+        self.dashboard_button.clicked.connect(self.dashboard_clicked)
         self.servers_button = self._nav(_("Servers"), "server")
-        self.servers_button.setCheckable(True)
         self.servers_button.clicked.connect(self.servers_clicked)
-        app_layout.addWidget(self.servers_button)
+        # Route kind -> (button, icon)
+        self._entries = {DASHBOARD: (self.dashboard_button, "space_dashboard"),
+                         SERVERS: (self.servers_button, "server")}
+        for entry, _icon in self._entries.values():
+            entry.setCheckable(True)
+            app_layout.addWidget(entry)
         app_layout.addStretch(1)
         self._modes.addWidget(app_menu)
 
         self._group = QButtonGroup(self)
         self._group.setExclusive(False)
-        self._group.addButton(self.servers_button)
+        for entry, _icon in self._entries.values():
+            self._group.addButton(entry)
 
         server_menu = QWidget()
         server_layout = QVBoxLayout(server_menu)
@@ -171,10 +181,12 @@ class Sidebar(QFrame):
         return btn
 
     def set_active(self, entry: str | None) -> None:
-        """Highlight ``"servers"`` (or nothing for inner pages)."""
-        self.servers_button.setChecked(entry == "servers")
-        color = TOKENS.palette.accent if entry == "servers" else TOKENS.palette.text_muted
-        self.servers_button.setIcon(icon("server", color))
+        """Highlight the Dashboard or Servers entry (nothing for inner pages)."""
+        for kind, (btn, icon_name) in self._entries.items():
+            active = kind == entry
+            btn.setChecked(active)
+            btn.setIcon(icon(icon_name, TOKENS.palette.accent if active
+                             else TOKENS.palette.text_muted))
 
     # --------------------------------------------------------- server menu
 
