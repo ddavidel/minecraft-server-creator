@@ -67,7 +67,21 @@ async def assert_closed(router):
     assert pm._journal.records() == []  # pylint: disable=protected-access
 
 
-async def test_off_by_default_the_router_is_never_contacted(server, router):
+async def test_on_by_default(server, router):
+    assert sm.upnp_enabled(server)
+    await sm.start_server(server)
+    await wait_until(lambda: router.open_ports == {25565}, 10)
+    await sm.stop_server(server)
+    await assert_closed(router)
+
+
+@pytest.mark.parametrize("offline", [False, True])
+async def test_when_off_the_router_is_never_contacted(server, router, offline):
+    """Turned off by the user, or never turned on with online-mode=false."""
+    if offline:
+        (server.path / "server.properties").write_text("online-mode=false\n", encoding="utf-8")
+    else:
+        await sm.set_upnp(server, False)
     assert not sm.upnp_enabled(server)
     await sm.start_server(server)
     await wait_until(lambda: server.state is ServerState.RUNNING, 10)
@@ -169,9 +183,15 @@ async def test_external_port_is_remembered(server, router, monkeypatch):
     await sm.stop_server(server)
 
 
-async def test_preference_is_not_cloned_and_is_removed(server, router, app):  # noqa: F811
-    (server.path / "server.jar").write_bytes(b"jar")
+async def test_offline_server_is_opened_only_if_asked(server):
+    (server.path / "server.properties").write_text("online-mode=false\n", encoding="utf-8")
     await sm.set_upnp(server, True)
+    assert sm.upnp_enabled(server)
+
+
+async def test_closed_server_is_cloned_closed(server, router, app):  # noqa: F811
+    (server.path / "server.jar").write_bytes(b"jar")
+    await sm.set_upnp(server, False)
     clone = await sm.clone_server(server, "Copy", 2, accept_eula=True)
     assert not sm.upnp_enabled(clone)
     await sm.delete_server(server, delete_files=False)

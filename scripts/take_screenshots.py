@@ -56,7 +56,7 @@ from mcsc import ResourceUsage, ServerConfig, ServerState, ServerType  # noqa: E
 
 from mcsc_gui import telemetry  # noqa: E402
 from mcsc_gui.config import settings as mcssettings  # noqa: E402
-from mcsc_gui.core import activity, overview, players, stats_history  # noqa: E402
+from mcsc_gui.core import activity, external_access, overview, players, stats_history  # noqa: E402
 from mcsc_gui.core import server_manager as sm  # noqa: E402
 from mcsc_gui.core.activity import DAY, ActivityKind  # noqa: E402
 from mcsc_gui.core.stats_history import StatsSample  # noqa: E402
@@ -68,6 +68,8 @@ telemetry.TelemetryClient._send = lambda self, payload, timeout=5: True  # pylin
 DEMO_VERSIONS = ["1.21.4", "1.21.3", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4"]
 sm.get_versions = lambda _type: list(DEMO_VERSIONS)
 sm.preload_versions = lambda: None
+# Never the real public address of this PC (this one is reserved for examples)
+external_access._fetch_public_ip = lambda: "203.0.113.10"  # pylint: disable=protected-access
 # The demo servers are empty folders
 sm.server_size = lambda server: int(server.config.ram_gb * 0.52 * 1024 ** 3)
 overview.folder_size = lambda _path: int(6.2 * 1024 ** 3)

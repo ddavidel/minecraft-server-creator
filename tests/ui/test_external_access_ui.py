@@ -15,6 +15,7 @@ from mcsc_gui.core.server_prefs import ServerPrefs
 from mcsc_gui.ui import tasks
 from mcsc_gui.ui.dialogs.external_access import ExternalAccessDialog, OfflineModeDialog
 from mcsc_gui.ui.pages.server_overview import ServerOverviewPage
+from mcsc_gui.ui.pages.server_settings import ServerSettingsPage
 from mcsc_gui.ui.server_events import ServerEvents
 
 IP = "93.184.216.34"
@@ -79,28 +80,81 @@ def publish(server, state):
     tasks.bridge().submit(in_loop()).result(2)
 
 
-def test_page_makes_no_request(qtbot, setup):
-    page = ServerOverviewPage(setup.server, setup.events)
-    qtbot.addWidget(page)
+@pytest.fixture
+def open_page(qtbot, setup):
+    pages = []
+
+    def make(page_type):
+        page = page_type(setup.server, setup.events)
+        qtbot.addWidget(page)
+        pages.append(page)
+        return page
+
+    yield make
+    for page in pages:
+        page.dispose()
+
+
+def turn_off(setup):
+    tasks.bridge().submit(sm.set_upnp(setup.server, False)).result(2)
+
+
+def test_page_shows_the_public_address(qtbot, setup, open_page):
+    set_props(setup.server, "server-port=25570\n")
+    page = open_page(ServerOverviewPage)
+    assert page.address_label.text() == "" and not page.copy_button.isEnabled()
+    qtbot.waitUntil(lambda: page.address_label.text() == f"{IP}:25570", timeout=2000)
+    page.copy_button.click()
+    assert QApplication.clipboard().text() == f"{IP}:25570"
+    assert setup.calls == ["ip"]  # never checked by itself
+
+
+def test_page_shows_the_local_address_when_off(qtbot, setup, open_page):
+    turn_off(setup)
+    page = open_page(ServerOverviewPage)
     qtbot.wait(50)
     assert setup.calls == []
-    assert page.internet_box.isHidden()
-    page.dispose()
-
-
-def test_card_shows_the_address_once_known(qtbot, setup):
-    set_props(setup.server, "server-port=25570\n")
-    page = ServerOverviewPage(setup.server, setup.events)
-    qtbot.addWidget(page)
-    assert page.address_label.text().endswith(":25570")
+    assert page.address_label.text() == sm.connection_address(setup.server)
+    # Even when the dialog looks the public one up
     dialog = page.show_external_access()
     qtbot.waitUntil(lambda: IP in dialog.address_label.text(), timeout=2000)
     dialog.reject()
-    qtbot.waitUntil(lambda: not page.internet_box.isHidden(), timeout=2000)
-    assert page.internet_label.text() == f"{IP}:25570"
-    page.internet_copy_button.click()
-    assert QApplication.clipboard().text() == f"{IP}:25570"
-    page.dispose()
+    qtbot.wait(50)
+    assert page.address_label.text() == sm.connection_address(setup.server)
+
+
+def test_page_without_public_address(qtbot, setup, open_page):
+    setup.public = False
+    page = open_page(ServerOverviewPage)
+    qtbot.waitUntil(lambda: "not available" in page.address_note.text(), timeout=2000)
+    assert page.address_label.text() == sm.connection_address(setup.server)
+    page.refresh()
+    assert setup.calls == ["ip"]
+    setup.public = True  # tries again when the server starts
+    run(setup.server)
+    qtbot.waitUntil(lambda: IP in page.address_label.text(), timeout=2000)
+
+
+def test_settings_page_turns_it_off(qtbot, setup, open_page):
+    sm.manager.register(setup.server.config)
+    page = open_page(ServerSettingsPage)
+    assert page.upnp.isChecked()
+    page.upnp.click()
+    assert sm.upnp_enabled(setup.server)  # only when saved
+    page.save_button.click()
+    qtbot.waitUntil(lambda: not sm.upnp_enabled(setup.server), timeout=2000)
+
+
+def test_settings_page_offline_mode_asks_first(qtbot, setup, open_page):
+    set_props(setup.server, "online-mode=false\n")
+    page = open_page(ServerSettingsPage)
+    assert not page.upnp.isChecked()
+    page.upnp.click()
+    assert not page.upnp.isChecked()
+    page.findChild(OfflineModeDialog).accept()
+    assert page.upnp.isChecked()
+    page.save_button.click()
+    qtbot.waitUntil(lambda: sm.upnp_enabled(setup.server), timeout=2000)
 
 
 def test_check_needs_a_running_server(qtbot, setup):
@@ -144,8 +198,9 @@ def test_offline_is_never_not_reachable(qtbot, setup):
 
 
 def test_switch(qtbot, setup):
+    turn_off(setup)
     dialog = open_dialog(qtbot, setup)
-    assert not dialog.upnp.isChecked()  # off by default
+    assert not dialog.upnp.isChecked()
     dialog.upnp.click()
     qtbot.waitUntil(lambda: sm.upnp_enabled(setup.server), timeout=2000)
     qtbot.waitUntil(lambda: "when the server starts" in dialog.mapping_label.text(), timeout=2000)

@@ -188,7 +188,8 @@ PLAYER_TRACKING_PREF = "player_tracking"
 # Server prefs written by the app: when the server was started the first and the last time
 FIRST_STARTED_PREF = "first_started"
 LAST_STARTED_PREF = "last_started"
-# Per-server preference: open the port on the router while the server runs (absent = off)
+# Per-server preference: open the port on the router while the server runs (absent = on,
+# unless the server doesn't verify its players: see upnp_enabled)
 UPNP_PREF = "upnp"
 # External port the router gave a server when its own was refused: [server port, external].
 # Kept so that the address friends use stays the same
@@ -1296,13 +1297,18 @@ def mapping_message(status: MappingStatus) -> str | None:
 
 
 def upnp_enabled(server: MinecraftServer) -> bool:
-    """True if the port is opened on the router while the server runs (off by default)."""
-    return prefs.get(server.id, UPNP_PREF, False) is True
+    """True if the port is opened on the router while the server runs. Blocking.
+
+    On by default, except with ``online-mode=false``: anyone could join with any name,
+    so that server is opened only if the user says so.
+    """
+    value = prefs.get(server.id, UPNP_PREF)
+    return value if isinstance(value, bool) else not is_offline_mode(server)
 
 
 async def set_upnp(server: MinecraftServer, enabled: bool) -> None:
     """Turn the port on the router on or off; on a running server it applies at once."""
-    await asyncio.to_thread(prefs.set, server.id, UPNP_PREF, True if enabled else None)
+    await asyncio.to_thread(prefs.set, server.id, UPNP_PREF, enabled)
     if enabled and server.state is ServerState.RUNNING:
         _open_router_port(server)
     elif not enabled:
@@ -1362,7 +1368,7 @@ def ports_open() -> bool:
 
 
 def internet_address(server: MinecraftServer) -> str | None:
-    """``ip:port`` to join from the internet, ``None`` until the user looked it up."""
+    """``ip:port`` to join from the internet, ``None`` until it's looked up."""
     address = external_access.known_public_ip()
     return None if address is None else f"{address}:{external_port(server)}"
 
@@ -1648,7 +1654,8 @@ async def clone_server(source: MinecraftServer, name: str, ram_gb: int,
 
     The copy has a new id and folder and keeps type, version, address, Java and
     JVM arguments and the automatic backup override of ``source``. It gets a port
-    of its own, so both can run together, and its port is not opened on the router.
+    of its own, so both can run together, and stays closed to the internet if
+    the user closed ``source``.
     ``source`` is busy ("clone") for the whole copy; on failure nothing is left
     on disk or in the registry.
     """
@@ -1671,6 +1678,8 @@ async def clone_server(source: MinecraftServer, name: str, ram_gb: int,
         set_server_backup_policy(server, policy)
     if not player_tracking_enabled(source):
         prefs.set(server.id, PLAYER_TRACKING_PREF, False)
+    if prefs.get(source.id, UPNP_PREF) is False:
+        prefs.set(server.id, UPNP_PREF, False)
     try:
         # The copy still has the source's port here
         await asyncio.to_thread(lambda: set_port(server, suggest_clone_port(server)))

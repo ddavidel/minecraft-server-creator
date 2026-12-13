@@ -2,8 +2,12 @@
 
 import ast
 from pathlib import Path
+from unittest import mock
+
+import pytest
 
 import mcsc_gui
+from mcsc_gui import telemetry
 from mcsc_gui.telemetry import ALLOWED_EVENTS
 
 SENDERS = {"send_event", "send_event_async", "send_event_durable", "_send_event",
@@ -32,3 +36,10 @@ def test_every_event_sent_is_allowed():
     assert {"app_start", "server_backup", "addon_added", "whats_new_shown"} <= set(events)
     missing = {name: where for name, where in events.items() if name not in ALLOWED_EVENTS}
     assert not missing, f"add them to ALLOWED_EVENTS in telemetry.py: {missing}"
+
+
+def test_tests_never_send_real_telemetry():
+    """The shared client is fake (see conftest.py) and a real one can't reach the server."""
+    assert isinstance(telemetry.get_telemetry_client(), mock.NonCallableMagicMock)
+    with pytest.raises(AssertionError):
+        telemetry.requests.post(telemetry.TELEMETRY_API, json={})

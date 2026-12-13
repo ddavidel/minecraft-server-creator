@@ -9,14 +9,14 @@
       },
       "highlights": {
         "en": [
-          "New \"Play over the internet\" button on the server page: see the address for friends outside your network and check that the server can be reached",
-          "Turn on \"Open the port automatically\" to open the port on your router (UPnP), only while the server runs. It's closed when the server stops and, if the app or the PC is turned off abruptly, the router closes it by itself within 5 minutes. If your provider doesn't allow the server's port, MCSC finds one that works",
+          "Your friends can join over the internet: the server page shows the public address to share, and \"Play over the internet\" checks that the server can be reached",
+          "The port is opened on your router by itself (UPnP), only while the server runs. Turn off \"Open the port automatically\" in the server settings to play only on your network: the server page then shows the local address. The port is closed when the server stops and, if the app or the PC is turned off abruptly, the router closes it by itself within 5 minutes. If your provider doesn't allow the server's port, MCSC finds one that works",
           "Run several servers at once: every new or cloned server gets its own port, and a server whose port is taken moves to a free one by itself when it starts",
           "The address shown on the server page now follows the port in server.properties"
         ],
         "it": [
-          "Nuovo pulsante \"Gioca via internet\" nella pagina del server: vedi l'indirizzo per gli amici fuori dalla tua rete e verifica che il server sia raggiungibile",
-          "Attiva \"Apri la porta automaticamente\" per aprire la porta sul router (UPnP), solo mentre il server è in esecuzione. Si chiude quando il server si ferma e, se l'app o il PC si spengono di colpo, il router la chiude da solo entro 5 minuti. Se il tuo provider non permette la porta del server, MCSC ne trova una che funziona",
+          "I tuoi amici possono entrare via internet: la pagina del server mostra l'indirizzo pubblico da condividere e \"Gioca via internet\" verifica che il server sia raggiungibile",
+          "La porta viene aperta da sola sul router (UPnP), solo mentre il server è in esecuzione. Disattiva \"Apri la porta automaticamente\" nelle impostazioni del server per giocare solo nella tua rete: la pagina del server mostrerà l'indirizzo locale. La porta si chiude quando il server si ferma e, se l'app o il PC si spengono di colpo, il router la chiude da solo entro 5 minuti. Se il tuo provider non permette la porta del server, MCSC ne trova una che funziona",
           "Tieni accesi più server insieme: ogni server nuovo o clonato ha la sua porta, e un server con la porta occupata passa da solo a una libera all'avvio",
           "L'indirizzo mostrato nella pagina del server ora segue la porta in server.properties"
         ]
