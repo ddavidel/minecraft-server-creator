@@ -35,14 +35,14 @@ from mcsc import MinecraftServer, ServerState
 from mcsc_gui.config import settings as mcssettings
 from mcsc_gui.core import activity, overview, players, stats_history
 from mcsc_gui.core import server_manager as sm
-from mcsc_gui.core.activity import Activity, ActivityKind
+from mcsc_gui.core.activity import PLAYER_MANAGEMENT_KINDS, Activity, ActivityKind
 from mcsc_gui.core.os_utils import open_file_explorer
 from mcsc_gui.core.overview import Alert, AlertKind, DiskUsage, ServerFacts
 from mcsc_gui.core.stats_history import Trend
 from mcsc_gui.core.translations import translate as _
 from mcsc_gui.ui import backup_actions
 from mcsc_gui.ui.dialogs.stats_history import HOUR, RANGES
-from mcsc_gui.ui.navigator import BACKUPS, CONSOLE, SERVER
+from mcsc_gui.ui.navigator import BACKUPS, CONSOLE, PLAYERS, SERVER
 from mcsc_gui.ui.server_events import ServerEvents
 from mcsc_gui.ui.tasks import run_blocking, run_task
 from mcsc_gui.ui.theme.icons import icon
@@ -661,7 +661,8 @@ class DashboardPage(QWidget):
             return
         section = {ActivityKind.SERVER_CRASHED: CONSOLE, ActivityKind.BACKUP_CREATED: BACKUPS,
                    ActivityKind.BACKUP_FAILED: BACKUPS,
-                   ActivityKind.BACKUP_RESTORED: BACKUPS}.get(event.kind, SERVER)
+                   ActivityKind.BACKUP_RESTORED: BACKUPS,
+                   **dict.fromkeys(PLAYER_MANAGEMENT_KINDS, PLAYERS)}.get(event.kind, SERVER)
         self.section_requested.emit(event.server_id, section)
 
     def stop_all(self) -> None:

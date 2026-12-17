@@ -2,6 +2,21 @@
   "schema": 1,
   "releases": [
     {
+      "version": "3.5.0",
+      "title": {
+        "en": "Manage your players",
+        "it": "Gestisci i tuoi giocatori"
+      },
+      "highlights": {
+        "en": [
+          "New \"Players\" section in the server page: kick, ban or op online players and edit the whitelist, operators and bans without touching any file"
+        ],
+        "it": [
+          "Nuova sezione \"Giocatori\" nella pagina del server: espelli, banna o rendi operatori i giocatori online e modifica whitelist, operatori e ban senza toccare nessun file"
+        ]
+      }
+    },
+    {
       "version": "3.4.0",
       "title": {
         "en": "Internet play, mods and plugins",

@@ -1,5 +1,5 @@
 """
-Base of the server pages (overview, console, configuration, mods/plugins, backups,
+Base of the server pages (overview, console, players, configuration, mods/plugins, backups,
 settings).
 
 Every section has the same header (name, state, folder, Start/Stop) and listens
@@ -22,6 +22,7 @@ from mcsc_gui.ui.navigator import (
     BACKUPS,
     CONFIGURATION,
     CONSOLE,
+    PLAYERS,
     SERVER,
     SERVER_SETTINGS,
 )
@@ -34,6 +35,7 @@ from mcsc_gui.ui.widgets.status_badge import StatusBadge
 SECTION_TITLES: dict[str, str] = {
     SERVER: "Overview",
     CONSOLE: "Console",
+    PLAYERS: "Players",
     CONFIGURATION: "Configuration",
     ADDONS: "Mods",  # "Plugins" on Paper servers: see ServerAddonsPage.page_title
     BACKUPS: "Backups",

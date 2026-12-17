@@ -30,6 +30,19 @@ _LOOK: dict[ActivityKind, tuple[str, str, str]] = {
     ActivityKind.BACKUP_RESTORED: ("{server} restored from a backup", "history", "info"),
     ActivityKind.PLAYER_JOINED: ("{detail} joined {server}", "login", "accent"),
     ActivityKind.PLAYER_LEFT: ("{detail} left {server}", "logout", "text_muted"),
+    ActivityKind.PLAYER_KICKED: ("{detail} kicked from {server}", "account-remove-outline",
+                                 "warning_text"),
+    ActivityKind.PLAYER_BANNED: ("{detail} banned from {server}", "cancel", "danger_text"),
+    ActivityKind.PLAYER_PARDONED: ("{detail} unbanned on {server}", "account-check-outline",
+                                   "info"),
+    ActivityKind.PLAYER_OPPED: ("{detail} is now an operator of {server}",
+                                "shield-account-outline", "info"),
+    ActivityKind.PLAYER_DEOPPED: ("{detail} is no longer an operator of {server}",
+                                  "shield-off-outline", "text_muted"),
+    ActivityKind.WHITELIST_ADDED: ("{detail} added to the whitelist of {server}",
+                                   "account-plus-outline", "info"),
+    ActivityKind.WHITELIST_REMOVED: ("{detail} removed from the whitelist of {server}",
+                                     "account-minus-outline", "text_muted"),
 }
 
 
