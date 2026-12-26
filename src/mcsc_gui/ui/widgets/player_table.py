@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, \
-    QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, \
+    QVBoxLayout, QWidget
 
 from mcsc_gui.core.translations import translate as _
 from mcsc_gui.ui.theme.icons import icon
@@ -45,12 +45,15 @@ class PlayerRow(QWidget):
         row.setContentsMargins(0, s.xs, 0, s.xs)
         row.setSpacing(s.sm)
 
-        picture = label()
-        picture.setPixmap(icon("player", TOKENS.palette.text_muted).pixmap(16, 16))
-        row.addWidget(picture, 0, Qt.AlignmentFlag.AlignTop)
-
-        text = QVBoxLayout()
-        text.setSpacing(0)
+        # The icon shares the grid row of the name: aligned with it, not with the detail
+        text = QGridLayout()
+        text.setContentsMargins(0, 0, 0, 0)
+        text.setHorizontalSpacing(s.sm)
+        text.setVerticalSpacing(0)
+        text.setColumnStretch(1, 1)
+        self.picture = label()
+        self.picture.setPixmap(icon("player", TOKENS.palette.text_muted).pixmap(16, 16))
+        text.addWidget(self.picture, 0, 0, Qt.AlignmentFlag.AlignVCenter)
         name_row = QHBoxLayout()
         name_row.setSpacing(s.sm)
         self.name_label = label(spec.name)
@@ -62,11 +65,11 @@ class PlayerRow(QWidget):
         self.badge_label.setVisible(bool(spec.badge))
         name_row.addWidget(self.badge_label)
         name_row.addStretch(1)
-        text.addLayout(name_row)
+        text.addLayout(name_row, 0, 1)
         self.detail_label = label(spec.detail, "caption", wrap=True)
         self.detail_label.setTextFormat(Qt.TextFormat.PlainText)
         self.detail_label.setVisible(bool(spec.detail))
-        text.addWidget(self.detail_label)
+        text.addWidget(self.detail_label, 1, 1)
         holder = QWidget()
         holder.setLayout(text)
         holder.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)

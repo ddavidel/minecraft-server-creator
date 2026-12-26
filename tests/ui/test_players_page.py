@@ -4,6 +4,7 @@ import json
 from unittest import mock
 
 import pytest
+from PySide6.QtWidgets import QComboBox
 
 from mcsc import ServerState
 
@@ -19,6 +20,7 @@ from mcsc_gui.ui.pages.server_overview import ServerOverviewPage
 from mcsc_gui.ui.pages.server_players import ServerPlayersPage
 from mcsc_gui.ui.server_events import ServerEvents
 from mcsc_gui.ui.usage import UsageHistory
+from mcsc_gui.ui.widgets.player_table import PlayerRow, RowSpec
 
 
 @pytest.fixture(autouse=True)
@@ -297,3 +299,16 @@ def test_overview_manage_opens_the_players_section(qtbot, server, events):
         assert blocker.args == [server.id, PLAYERS]
     finally:
         page.dispose()
+
+
+@pytest.mark.parametrize("detail", ["", "Griefing · 2026-12-17 09:30"])
+def test_row_icon_is_aligned_with_the_name(qtbot, detail):
+    row = PlayerRow(RowSpec("lapde", detail=detail, extra=QComboBox()))
+    qtbot.addWidget(row)
+    row.resize(400, 60)
+    row.show()
+
+    def center(widget):
+        return widget.mapTo(row, widget.rect().center()).y()
+
+    assert abs(center(row.picture) - center(row.name_label)) <= 1
