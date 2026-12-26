@@ -26,11 +26,12 @@ SERVERS = "servers"  # the list of servers
 # Sections of a server page, in sidebar order (the sidebar becomes contextual on them)
 SERVER = "server"  # overview
 CONSOLE = "console"
+PLAYERS = "players"  # online players, whitelist, operators, bans
 CONFIGURATION = "configuration"
 ADDONS = "addons"  # mods or plugins, only for the server types that load them
 BACKUPS = "backups"
 SERVER_SETTINGS = "server_settings"
-SERVER_SECTIONS = (SERVER, CONSOLE, CONFIGURATION, ADDONS, BACKUPS, SERVER_SETTINGS)
+SERVER_SECTIONS = (SERVER, CONSOLE, PLAYERS, CONFIGURATION, ADDONS, BACKUPS, SERVER_SETTINGS)
 EDITOR = "editor"  # a config file, opened from the configuration section
 
 

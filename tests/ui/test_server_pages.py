@@ -20,6 +20,7 @@ from mcsc_gui.ui.navigator import (
     CONSOLE,
     DASHBOARD,
     EDITOR,
+    PLAYERS,
     SERVER,
     SERVERS,
     SERVER_SETTINGS,
@@ -31,6 +32,7 @@ from mcsc_gui.ui.pages.server_backups import ServerBackupsPage
 from mcsc_gui.ui.pages.server_configuration import ServerConfigurationPage
 from mcsc_gui.ui.pages.server_console import ServerConsolePage
 from mcsc_gui.ui.pages.server_overview import ServerOverviewPage
+from mcsc_gui.ui.pages.server_players import ServerPlayersPage
 from mcsc_gui.ui.pages.server_settings import ServerSettingsPage
 from mcsc_gui.ui.server_events import ServerEvents
 from mcsc_gui.ui.usage import UsageHistory
@@ -133,6 +135,7 @@ def test_switching_sections_50_times_leaves_no_listeners(qtbot, server, events):
     pages = {SERVER: lambda: ServerOverviewPage(server, events, history=UsageHistory(),
                                                 backups=lambda _s: []),
              CONSOLE: lambda: ServerConsolePage(server, events),
+             PLAYERS: lambda: ServerPlayersPage(server, events),
              BACKUPS: lambda: ServerBackupsPage(server, events, backups=lambda _s: [])}
     stack = QStackedWidget()
     qtbot.addWidget(stack)
@@ -161,8 +164,8 @@ def test_sidebar_switches_between_app_and_server_menu(qtbot, server):
     assert sidebar.server_name.text() == "Test"
     assert sidebar.section_buttons[BACKUPS].isChecked()
     assert not sidebar.section_buttons[SERVER].isChecked()
-    assert list(sidebar.section_buttons) == [SERVER, CONSOLE, CONFIGURATION, ADDONS, BACKUPS,
-                                             SERVER_SETTINGS]
+    assert list(sidebar.section_buttons) == [SERVER, CONSOLE, PLAYERS, CONFIGURATION, ADDONS,
+                                             BACKUPS, SERVER_SETTINGS]
 
     with qtbot.waitSignal(sidebar.section_clicked) as blocker:
         sidebar.section_buttons[CONSOLE].click()

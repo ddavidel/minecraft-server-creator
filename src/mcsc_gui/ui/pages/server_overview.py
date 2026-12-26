@@ -26,7 +26,7 @@ from mcsc_gui.ui import backup_actions
 from mcsc_gui.ui.config_files import config_file_label, visible_config_files
 from mcsc_gui.ui.dialogs.external_access import ExternalAccessDialog, check_text
 from mcsc_gui.ui.dialogs.stats_history import StatsHistoryDialog
-from mcsc_gui.ui.navigator import BACKUPS, CONFIGURATION, SERVER
+from mcsc_gui.ui.navigator import BACKUPS, CONFIGURATION, PLAYERS, SERVER
 from mcsc_gui.ui.pages.server_base import ServerPage
 from mcsc_gui.ui.server_events import ServerEvents
 from mcsc_gui.ui.tasks import run_task, toasts
@@ -135,8 +135,15 @@ class ServerOverviewPage(ServerPage):
 
         players_card = Card(padding=s.md)
         players_card.layout_.setSpacing(s.sm)
+        players_title_row = QHBoxLayout()
+        players_title_row.setSpacing(s.sm)
         self.players_title = label("", "overline")
-        players_card.layout_.addWidget(self.players_title)
+        players_title_row.addWidget(self.players_title, 1)
+        self.manage_players_button = button(_("Manage"), variant="ghost")
+        self.manage_players_button.setToolTip(_("Kick, ban, operators and whitelist"))
+        self.manage_players_button.clicked.connect(lambda: self.go_to(PLAYERS))
+        players_title_row.addWidget(self.manage_players_button)
+        players_card.layout_.addLayout(players_title_row)
         self.player_list = PlayerList()
         players_card.layout_.addWidget(self.player_list)
         side.addWidget(players_card)

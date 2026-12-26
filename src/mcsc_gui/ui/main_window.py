@@ -60,6 +60,7 @@ from mcsc_gui.ui.navigator import (
     CONSOLE,
     DASHBOARD,
     EDITOR,
+    PLAYERS,
     SERVER,
     SERVER_SETTINGS,
     SERVERS,
@@ -75,6 +76,7 @@ from mcsc_gui.ui.pages.server_base import ServerPage
 from mcsc_gui.ui.pages.server_configuration import ServerConfigurationPage
 from mcsc_gui.ui.pages.server_console import ServerConsolePage
 from mcsc_gui.ui.pages.server_overview import ServerOverviewPage
+from mcsc_gui.ui.pages.server_players import ServerPlayersPage
 from mcsc_gui.ui.pages.server_settings import ServerSettingsPage
 from mcsc_gui.ui.pages.servers import ServersPage
 from mcsc_gui.ui.server_events import ServerEvents
@@ -92,6 +94,7 @@ APP_TITLE = "Minecraft Server Creator"
 SERVER_PAGES: dict[str, type[ServerPage]] = {
     SERVER: ServerOverviewPage,
     CONSOLE: ServerConsolePage,
+    PLAYERS: ServerPlayersPage,
     CONFIGURATION: ServerConfigurationPage,
     ADDONS: ServerAddonsPage,
     BACKUPS: ServerBackupsPage,

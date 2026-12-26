@@ -29,6 +29,7 @@ from mcsc_gui.ui.navigator import (
     CONFIGURATION,
     CONSOLE,
     DASHBOARD,
+    PLAYERS,
     SERVER,
     SERVER_SETTINGS,
     SERVERS,
@@ -45,6 +46,7 @@ from mcsc_gui.utils import get_static_path
 SERVER_NAV: tuple[tuple[str, str, str], ...] = (
     (SERVER, "Overview", "view-dashboard-outline"),
     (CONSOLE, "Console", "terminal"),
+    (PLAYERS, "Players", "players"),
     (CONFIGURATION, "Configuration", "file-cog-outline"),
     (ADDONS, "Mods", "puzzle-outline"),  # "Plugins" on Paper, hidden on Vanilla
     (BACKUPS, "Backups", "archive-outline"),

@@ -48,6 +48,22 @@ class ActivityKind(StrEnum):
     BACKUP_RESTORED = "backup_restored"
     PLAYER_JOINED = "player_joined"  # detail: the player's name
     PLAYER_LEFT = "player_left"
+    # From the Players section; detail: the player's name
+    PLAYER_KICKED = "player_kicked"
+    PLAYER_BANNED = "player_banned"
+    PLAYER_PARDONED = "player_pardoned"
+    PLAYER_OPPED = "player_opped"
+    PLAYER_DEOPPED = "player_deopped"
+    WHITELIST_ADDED = "whitelist_added"
+    WHITELIST_REMOVED = "whitelist_removed"
+
+
+# Events of the Players section (the Dashboard opens it when one is clicked)
+PLAYER_MANAGEMENT_KINDS = frozenset({
+    ActivityKind.PLAYER_KICKED, ActivityKind.PLAYER_BANNED, ActivityKind.PLAYER_PARDONED,
+    ActivityKind.PLAYER_OPPED, ActivityKind.PLAYER_DEOPPED, ActivityKind.WHITELIST_ADDED,
+    ActivityKind.WHITELIST_REMOVED,
+})
 
 
 @dataclass(frozen=True)

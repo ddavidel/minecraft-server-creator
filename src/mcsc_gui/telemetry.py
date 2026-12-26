@@ -36,6 +36,7 @@ ALLOWED_EVENTS = {
     "addon_added",
     "addon_removed",
     "whats_new_shown",
+    "player_management",
 }
 
 
