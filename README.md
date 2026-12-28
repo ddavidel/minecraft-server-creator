@@ -24,6 +24,7 @@ MCSC is a user-friendly tool written in Python with a GUI that simplifies the pr
 - **Play over the internet**: MCSC opens the port of the server on the router (UPnP), and the server page shows the public address to share and checks that the server can really be reached. Turn off "Open the port automatically" in the server settings to play only on your network: the page then shows the local address. It's on by default, except for servers with `online-mode=false`, which don't verify who joins. The port is open only while the server runs: MCSC checks with the router that it was closed, and if the app is killed or the PC is turned off the router closes it by itself within 5 minutes. Routers that can only open ports permanently are not used. If the router refuses the server's port (some providers give each customer only a slice of the ports) MCSC finds one it accepts and forwards it to the server: the address to share shows it, and stays the same.
 - **Several servers at once**: Every new or cloned server gets its own port. If a server starts while its port is taken, it moves to a free one and tells you the new address.
 - **Export and Import**: Export a server to a single `.zip` to move it to another PC, then import it there, or import an existing server folder made outside MCSC (it is copied, never moved).
+- **Mods and plugins from Modrinth**: Search [Modrinth](https://modrinth.com) from the Mods (Fabric, Forge) or Plugins (Paper) section of a server and install what fits its loader and Minecraft version, together with the projects it requires. "Check for updates" recognizes the files already installed, even the ones added by hand, and updates them one by one or all together. A `.jar` of your own can still be added or dragged in.
 - **Update server version**: Move an existing server to a newer Minecraft version of the same type (Vanilla, Paper, Fabric, Forge) from the server settings or the context menu in the Servers page, keeping worlds, settings, players, plugins and mods. A backup is made first and the server is put back as it was if the update fails. Older versions (downgrade) can be chosen too, with a mandatory backup. Plugins and mods are not updated.
 
 ## Screenshots
@@ -111,6 +112,10 @@ used by default, unless "Open the port automatically" is off in the server setti
 The usage event for this feature only holds the action and its result: never addresses, ports or
 the router model. Your public address is not written in the logs.
 
+[Modrinth](https://modrinth.com) is contacted only when you open "Search on Modrinth", install, or
+click "Check for updates" or "Update". It receives your search, the loader and Minecraft version of
+the server and the hashes of the installed `.jar` files (never the files or their names), to
+recognize them. The usage events hold only how many files were installed or updated.
+
 ## Upcoming Features
 - **Support for more server types**: In the future updates, MCSC will support creating and managing many popular Minecraft server types.
-- **Plugin and Mod Manager**: Easily manage plugins and mods.

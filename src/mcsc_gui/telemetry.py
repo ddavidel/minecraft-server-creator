@@ -35,6 +35,8 @@ ALLOWED_EVENTS = {
     "server_update",
     "addon_added",
     "addon_removed",
+    "addon_installed",
+    "addon_updated",
     "whats_new_shown",
     "player_management",
 }
