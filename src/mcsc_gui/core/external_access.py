@@ -61,7 +61,8 @@ _checks: dict[str, CheckResult] = {}
 _next_check: dict[str, float] = {}  # time.monotonic() the service can answer something new
 
 
-def _headers() -> dict[str, str]:
+def request_headers() -> dict[str, str]:
+    """Identify the app (never the user) to the services it asks."""
     try:
         version = importlib.metadata.version(mcssettings.PACKAGE_NAME)
     except importlib.metadata.PackageNotFoundError:
@@ -74,7 +75,7 @@ def _headers() -> dict[str, str]:
 
 def _fetch_public_ip() -> str:
     try:
-        response = requests.get(mcssettings.PUBLIC_IP_API, headers=_headers(),
+        response = requests.get(mcssettings.PUBLIC_IP_API, headers=request_headers(),
                                 timeout=PUBLIC_IP_TIMEOUT)
     except requests.RequestException as e:
         raise PublicIpError(type(e).__name__) from None
@@ -124,7 +125,7 @@ def _check(host: str, port: int) -> CheckResult:
 
     try:
         response = requests.get(f"{mcssettings.REACHABILITY_API}/{host}:{port}",
-                                params={"query": "false"}, headers=_headers(),
+                                params={"query": "false"}, headers=request_headers(),
                                 timeout=CHECK_TIMEOUT)
     except requests.RequestException as e:
         logger.warning(f"Reachability check failed: {type(e).__name__}")

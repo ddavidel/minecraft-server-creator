@@ -5,16 +5,23 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QWidget
 
 from mcsc import Addon, AddonKind, MinecraftServer
 
+from mcsc_gui.core import addon_catalog
 from mcsc_gui.core import server_manager as sm
 from mcsc_gui.core.translations import translate as _
 from mcsc_gui.ui import tasks
-from mcsc_gui.ui.tasks import run_task
+from mcsc_gui.ui.dialogs.addon_plan import InstallAddonDialog, UpdateAddonsDialog
+from mcsc_gui.ui.tasks import FileProgress, run_blocking, run_task
 from mcsc_gui.ui.widgets.addon_list import display_name
 from mcsc_gui.ui.widgets.overlay_dialog import MessageDialog
+
+PROJECT_URL = "https://modrinth.com/project/{id}"
+
 
 def _is_plugin(server: MinecraftServer) -> bool:
     return sm.addon_kind(server) is AddonKind.PLUGIN
@@ -136,3 +143,96 @@ def confirm_remove(parent: QWidget, server: MinecraftServer, addon: Addon) -> No
 def remove(server: MinecraftServer, addon: Addon) -> None:
     run_task(sm.remove_addon(server, addon.filename),
              success=_("'{name}' removed", name=display_name(addon)))
+
+
+# ------------------------------------------------------------------- Modrinth
+
+
+def open_project(project_id: str) -> None:
+    """Open the page of a project on Modrinth in the browser."""
+    QDesktopServices.openUrl(QUrl(PROJECT_URL.format(id=project_id)))
+
+
+def install(parent: QWidget, server: MinecraftServer, project_id: str, *,
+            any_version: bool = False,
+            on_done: Callable[[set[str]], None] | None = None) -> None:
+    """Install a Modrinth project, asking first if there is something to know.
+
+    ``on_done`` gets the ids of the projects installed: none if it failed or the user
+    cancelled.
+    """
+    def finish(projects: set[str]) -> None:
+        if on_done is not None:
+            on_done(projects)
+
+    def failed(_error: Exception) -> None:
+        finish(set())
+
+    def start(plan: addon_catalog.InstallPlan) -> None:
+        def done(added: list[Addon]) -> None:
+            if tasks.toasts() is not None:
+                tasks.toasts().success(added_message(server, len(added)))
+            finish({item.version.project_id for item in plan.items})
+
+        run_task(sm.install_addons(server, plan), progress=_("Installing from Modrinth…"),
+                 on_success=done, on_error=failed)
+
+    def planned(plan: addon_catalog.InstallPlan) -> None:
+        if not plan.needs_confirmation:
+            start(plan)
+            return
+        dialog = InstallAddonDialog(parent, plan)
+        dialog.accepted.connect(lambda: start(plan))
+        dialog.rejected.connect(lambda: finish(set()))
+        dialog.open()
+
+    run_blocking(addon_catalog.plan_install, server, project_id, any_version=any_version,
+                 on_success=planned, on_error=failed)
+
+
+def updated_message(server: MinecraftServer, count: int) -> str:
+    """ "2 mods updated", "1 plugin updated"..."""
+    if _is_plugin(server):
+        return _("1 plugin updated") if count == 1 else _("{count} plugins updated", count=count)
+    return _("1 mod updated") if count == 1 else _("{count} mods updated", count=count)
+
+
+def update(parent: QWidget, server: MinecraftServer,
+           updates: Iterable[addon_catalog.AddonUpdate], *,
+           on_done: Callable[[], None] | None = None) -> None:
+    """Update installed files. Asks first, unless it's just one file replaced by another."""
+    updates = list(updates)
+
+    def finish(_error: Exception | None = None) -> None:
+        if on_done is not None:
+            on_done()
+
+    def start(plan: addon_catalog.UpdatePlan) -> None:
+        def done(result: sm.UpdateResult) -> None:
+            toasts = tasks.toasts()
+            if toasts is not None:
+                if result.updated:
+                    toasts.success(updated_message(server, len(result.updated)))
+                for filename, error in result.failed:
+                    toasts.error(_("'{file}' was not updated: {error}", file=filename,
+                                   error=error))
+            finish()
+
+        text = _("Updating from Modrinth…")
+        progress = FileProgress(text)
+        run_task(sm.update_addons(server, plan, progress), progress=text, tracker=progress,
+                 on_success=done, on_error=finish)
+
+    def planned(plan: addon_catalog.UpdatePlan) -> None:
+        simple = len(plan.steps) <= 1 and not any(
+            len(s.plan.items) > 1 or s.plan.conflicts or s.plan.external for s in plan.steps)
+        if simple:
+            start(plan)
+            return
+        dialog = UpdateAddonsDialog(parent, server, plan)
+        dialog.accepted.connect(lambda: start(plan))
+        dialog.rejected.connect(finish)
+        dialog.open()
+
+    run_blocking(addon_catalog.plan_updates, server, updates, on_success=planned,
+                 on_error=finish)

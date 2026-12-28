@@ -43,6 +43,9 @@ STATS_DB_PATH = os.path.join(DATA_DIR_PATH, "stats.db")
 # What happened to the servers, shown in the Dashboard (SQLite)
 ACTIVITY_DB_PATH = os.path.join(DATA_DIR_PATH, "activity.db")
 
+# MODS AND PLUGINS (contacted only when the user searches or checks for updates)
+MODRINTH_API = "https://api.modrinth.com/v2"
+
 # ACCESS FROM OUTSIDE (public address, reachability check, port opened on the router)
 # Asked only when the user opens the dialog or clicks Check (see the README privacy policy)
 PUBLIC_IP_API = "https://api.ipify.org"

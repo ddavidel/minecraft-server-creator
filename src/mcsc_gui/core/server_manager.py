@@ -38,6 +38,7 @@ import logging
 import os
 import sqlite3
 import string
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -102,8 +103,8 @@ from mcsc.manager import VERSION_CHANGE_MARKER
 from mcsc.versions import minecraft_version, version_key
 
 from mcsc_gui.config import settings as mcssettings
-from mcsc_gui.core import activity, external_access, players, port_mapping, ports, \
-    stats_history
+from mcsc_gui.core import activity, addon_catalog, external_access, modrinth, players, \
+    port_mapping, ports, stats_history
 from mcsc_gui.core.activity import ActivityKind
 from mcsc_gui.core.notifier import get_notifier, notify_warning
 from mcsc_gui.core.os_utils import folder_size, local_ip_address
@@ -234,6 +235,8 @@ CHANGE_VERSION_OPERATION = "change version"
 # Operation names of the mods/plugins changes (the app's own)
 ADD_ADDONS_OPERATION = "add addons"
 REMOVE_ADDON_OPERATION = "remove addon"
+INSTALL_ADDONS_OPERATION = "install addons"
+UPDATE_ADDONS_OPERATION = "update addons"
 
 # What a busy server is doing (pymcsc operation names + the app's own)
 OPERATION_LABELS: dict[str, str] = {
@@ -246,6 +249,8 @@ OPERATION_LABELS: dict[str, str] = {
     CHANGE_VERSION_OPERATION: "Updating version…",
     ADD_ADDONS_OPERATION: "Copying files…",
     REMOVE_ADDON_OPERATION: "Deleting…",
+    INSTALL_ADDONS_OPERATION: "Installing from Modrinth…",
+    UPDATE_ADDONS_OPERATION: "Updating from Modrinth…",
 }
 
 # Name of the mods/plugins section of a server, by what the server loads
@@ -269,7 +274,7 @@ _ERROR_FALLBACKS: dict[type[MCSCError], str] = {
 
 # Most specific first: the first matching type wins. Messages may use the error's
 # attributes as placeholders ({required}, {found}): see error_message().
-ERROR_MESSAGES: tuple[tuple[type[MCSCError], str], ...] = (
+ERROR_MESSAGES: tuple[tuple[type[Exception], str], ...] = (
     (ServerBusyError, "Wait until the current operation on this server is finished"),
     (InvalidAddonError, "This file is not a valid .jar mod or plugin"),
     (AddonExistsError, "A file with the same name is already installed"),
@@ -300,6 +305,16 @@ ERROR_MESSAGES: tuple[tuple[type[MCSCError], str], ...] = (
     (CloneNotSupportedError, "This server can't be cloned"),
     (InvalidServerFolderError, "This folder doesn't look like a Minecraft server"),
     (BackupError, "The backup operation failed"),
+    (addon_catalog.UnknownServerVersionError,
+     "The Minecraft version of this server is unknown: update the server first"),
+    (addon_catalog.NoCompatibleVersionError, "No version compatible with this server: {names}"),
+    (modrinth.ModrinthOfflineError, "Can't reach Modrinth. Check your internet connection"),
+    (modrinth.ModrinthRateLimitError, "Too many requests to Modrinth. Try again in a minute"),
+    (modrinth.ModrinthNotFoundError, "This project is not on Modrinth anymore"),
+    (modrinth.ModrinthRetiredError, "Modrinth changed: update MCSC to keep using it"),
+    (modrinth.ModrinthDownloadError, "The downloaded file is not the expected one: nothing "
+                                     "was changed"),
+    (modrinth.ModrinthError, "Modrinth is not working right now. Try again later"),
 )
 
 _attached: set[str] = set()
@@ -1808,6 +1823,132 @@ async def remove_addon(server: MinecraftServer, filename: str) -> None:
     logger.info(f"Removed addon {filename!r} from server {server.id}")
     _fire(_addons_callbacks, server)
     await _send_event("addon_removed", _addon_details(server, 1))
+
+
+@dataclass
+class UpdateResult:
+    """Outcome of :func:`update_addons`, file by file."""
+
+    updated: list[Addon] = field(default_factory=list)
+    failed: list[tuple[str, str]] = field(default_factory=list)  # (file name, translated error)
+
+
+def _check_can_change_addons(server: MinecraftServer) -> None:
+    """Fail before downloading (pymcsc checks again when it copies the files)."""
+    if not server.supports_addons:
+        raise AddonsNotSupportedError(
+            f"{server.config.server_type.label} servers don't support mods or plugins")
+    if server.state is not ServerState.STOPPED:
+        raise ServerRunningError(f"Server {server.name!r} is {server.state}")
+
+
+def _discard_addons(server: MinecraftServer, addons: list[Addon]) -> None:
+    """Undo the files just added by an operation that failed."""
+    for addon in addons:
+        try:
+            server.remove_addon(addon.filename)
+        except (AddonError, OSError) as e:
+            logger.error(f"Can't undo the copy of {addon.filename!r}: {e}")
+
+
+def _download_addons(files: list[modrinth.VersionFile], folder: Path) -> list[Path]:
+    """Download ``files``, each one in its own subfolder (names can repeat)."""
+    paths = []
+    for file in files:
+        paths.append(modrinth.download(file, Path(tempfile.mkdtemp(dir=folder))))
+    return paths
+
+
+def _add_all(server: MinecraftServer, paths: list[Path]) -> list[Addon]:
+    """Add every file, or none. An installed file is never overwritten."""
+    added: list[Addon] = []
+    try:
+        for path in paths:
+            added.append(server.add_addon(path))
+    except BaseException:
+        _discard_addons(server, added)
+        raise
+    return added
+
+
+def _replace_addon(server: MinecraftServer, filename: str, path: Path) -> Addon:
+    """Put ``path`` in place of the installed ``filename``, which is kept on failure."""
+    folder = addons_folder(server)
+    old, new = folder / filename, folder / path.name
+    if not old.is_file():
+        raise AddonNotFoundError(f"{filename!r} is not installed", filename=filename)
+    if new.exists() and new.samefile(old):
+        return server.add_addon(path, overwrite=True)  # atomic
+    addon = server.add_addon(path)
+    try:
+        server.remove_addon(filename)
+    except BaseException:
+        _discard_addons(server, [addon])  # never two versions of the same mod
+        raise
+    return addon
+
+
+async def install_addons(server: MinecraftServer, plan: addon_catalog.InstallPlan) -> list[Addon]:
+    """Download the files of ``plan`` from Modrinth and add them: all of them, or none.
+
+    The server is busy meanwhile. Raises :class:`~mcsc_gui.core.modrinth.ModrinthError`
+    or the errors of :meth:`~mcsc.MinecraftServer.add_addon`.
+    """
+    def work() -> list[Addon]:
+        with tempfile.TemporaryDirectory(prefix="mcsc-addons-",
+                                         ignore_cleanup_errors=True) as folder:
+            return _add_all(server, _download_addons([i.file for i in plan.items], Path(folder)))
+
+    with _operation(server, INSTALL_ADDONS_OPERATION):
+        _check_can_change_addons(server)
+        added = await asyncio.to_thread(work)
+    logger.info(f"Installed {len(added)} addons from Modrinth on server {server.id}")
+    _fire(_addons_callbacks, server)
+    await _send_event("addon_installed", _addon_details(server, len(added)))
+    return added
+
+
+async def update_addons(server: MinecraftServer, plan: addon_catalog.UpdatePlan,
+                        progress: Callable[[int, int], Any] | None = None) -> UpdateResult:
+    """Replace the installed files with their new versions, one at a time.
+
+    A file that can't be updated is left as it was, reported in
+    :attr:`UpdateResult.failed` and doesn't stop the others.
+    """
+    result = UpdateResult(failed=[(name, error_message(e)) for name, e in plan.blocked])
+    done: set[str] = set()  # dependencies already added: two mods can need the same one
+
+    def update(step: addon_catalog.UpdateStep) -> Addon:
+        main, *others = step.plan.items
+        extra = [i.file for i in others if i.file.sha512 not in done]
+        with tempfile.TemporaryDirectory(prefix="mcsc-addons-",
+                                         ignore_cleanup_errors=True) as folder:
+            path, *paths = _download_addons([main.file, *extra], Path(folder))
+            added = _add_all(server, paths)
+            try:
+                addon = _replace_addon(server, step.addon.filename, path)
+            except BaseException:
+                _discard_addons(server, added)
+                raise
+        done.update(file.sha512 for file in extra)
+        return addon
+
+    with _operation(server, UPDATE_ADDONS_OPERATION):
+        _check_can_change_addons(server)
+        for index, step in enumerate(plan.steps):
+            if progress is not None:
+                progress(index, len(plan.steps))
+            name = step.addon.filename
+            try:
+                result.updated.append(await asyncio.to_thread(update, step))
+            except (modrinth.ModrinthError, AddonError, OSError) as e:
+                logger.warning(f"Can't update {name!r} of server {server.id}: {e}")
+                result.failed.append((name, error_message(e)))
+    if result.updated:
+        logger.info(f"Updated {len(result.updated)} addons of server {server.id}")
+        _fire(_addons_callbacks, server)
+        await _send_event("addon_updated", _addon_details(server, len(result.updated)))
+    return result
 
 
 # ----------------------------------------------------------- version update

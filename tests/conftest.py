@@ -3,7 +3,7 @@ from unittest import mock
 import pytest
 
 from mcsc_gui import telemetry
-from mcsc_gui.core import activity, external_access, overview, players, port_mapping, \
+from mcsc_gui.core import activity, external_access, modrinth, overview, players, port_mapping, \
     ports, stats_history, translations
 from mcsc_gui.core import server_manager as sm
 
@@ -66,6 +66,7 @@ def _no_network(monkeypatch, tmp_path):
     monkeypatch.setattr(port_mapping, "_journal",
                         port_mapping.Journal(tmp_path / "port_mappings.json"))
     monkeypatch.setattr(external_access.requests, "get", no_requests)
+    monkeypatch.setattr(modrinth.requests, "request", no_requests)
     monkeypatch.setattr(ports, "is_port_free", lambda _port, _host=None: True)
     yield
     external_access.reset()

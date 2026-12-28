@@ -2,6 +2,21 @@
   "schema": 1,
   "releases": [
     {
+      "version": "3.4.2",
+      "title": {
+        "en": "Mods and plugins from Modrinth",
+        "it": "Mod e plugin da Modrinth"
+      },
+      "highlights": {
+        "en": [
+          "Search mods and plugins on Modrinth from the server page: install them with everything they need and keep them up to date"
+        ],
+        "it": [
+          "Cerca mod e plugin su Modrinth dalla pagina del server: installali con tutto ciò che serve e tienili aggiornati"
+        ]
+      }
+    },
+    {
       "version": "3.4.1",
       "title": {
         "en": "Manage your players",

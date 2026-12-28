@@ -10,14 +10,19 @@ from PySide6.QtGui import QDropEvent
 
 from mcsc import FabricServer, ServerConfig, ServerState, ServerType, VanillaServer
 
+from mcsc_gui.core import addon_catalog, modrinth
 from mcsc_gui.core import server_manager as sm
 from mcsc_gui.core.server_prefs import ServerPrefs
 from mcsc_gui.ui import addon_actions
+from mcsc_gui.ui.dialogs.addon_plan import InstallAddonDialog, UpdateAddonsDialog
+from mcsc_gui.ui.dialogs.addon_search import AddonSearchDialog
 from mcsc_gui.ui.navigator import ADDONS, SERVER, Route
 from mcsc_gui.ui.pages.server_addons import ServerAddonsPage
 from mcsc_gui.ui.pages.server_overview import ServerOverviewPage
 from mcsc_gui.ui.server_events import ServerEvents
 from mcsc_gui.ui.widgets.sidebar import Sidebar
+
+from fake_modrinth import FakeModrinth
 
 
 @pytest.fixture
@@ -238,3 +243,157 @@ def test_main_window_redirects_vanilla_addons_route(qtbot, bridge, tmp_path, pre
             assert isinstance(window.navigator.current_page, ServerOverviewPage)
         finally:
             events.close()
+
+
+# ----------------------------------------------------------------- Modrinth
+
+
+@pytest.fixture
+def api(monkeypatch):
+    fake = FakeModrinth()
+    monkeypatch.setattr(modrinth.requests, "request", fake.request)
+    return fake
+
+
+@pytest.fixture
+def live_events(events):
+    """``events`` told about the changes, like in the app."""
+    sm.on_addons_changed(events._on_addons_changed)  # pylint: disable=protected-access
+    sm.on_server_busy_changed(events._on_busy_changed)  # pylint: disable=protected-access
+    yield events
+    sm.remove_callback(events._on_addons_changed)  # pylint: disable=protected-access
+    sm.remove_callback(events._on_busy_changed)  # pylint: disable=protected-access
+
+
+def open_search(qtbot, host, server, events, count):
+    dialog = AddonSearchDialog(host, server, events)
+    dialog.open()
+    qtbot.waitUntil(lambda: len(dialog.rows) == count, timeout=3000)
+    return dialog
+
+
+def test_opening_the_page_never_asks_modrinth(qtbot, api, bridge, make_server, events, prefs):
+    server = make_server()
+    make_jar(server.path / "plugins", "nice.jar")
+    page = open_page(qtbot, ServerAddonsPage(server, events))
+    qtbot.wait(50)
+    assert api.calls == [] and page.updates_bar.isHidden()
+
+
+def test_search_and_install_with_dependencies(qtbot, api, host, bridge, tmp_path, live_events,
+                                              prefs, no_telemetry):
+    server = make_typed(tmp_path, FabricServer, ServerType.FABRIC)
+    api.add("bridge", "1", deps=[("required", "library", None, None)])
+    api.add("library", "1")
+    dialog = open_search(qtbot, host, server, live_events, 2)
+    assert dialog.any_version.isHidden() and not dialog.more_button.isVisibleTo(dialog)
+    row = dialog.rows[0]
+    assert row.install_button.isVisibleTo(row) and row.installed_label.isHidden()
+    row.install_button.click()
+    assert not dialog.rows[1].install_button.isEnabled()  # one at a time
+    qtbot.waitUntil(lambda: host.findChild(InstallAddonDialog) is not None, timeout=3000)
+    summary = host.findChild(InstallAddonDialog)
+    assert summary.lines == ["Bridge 1", "Library 1"] and summary.warnings == []
+    summary.confirm_button.click()
+    qtbot.waitUntil(lambda: not row.installed_label.isHidden(), timeout=3000)
+    assert not dialog.rows[1].installed_label.isHidden()
+    assert len(sm.list_addons(server)) == 2
+
+
+def test_cancelled_install_can_be_retried(qtbot, api, host, bridge, tmp_path, events, prefs):
+    server = make_typed(tmp_path, FabricServer, ServerType.FABRIC)
+    api.add("a", "1", channel="beta")
+    dialog = open_search(qtbot, host, server, events, 1)
+    dialog.rows[0].install_button.click()
+    qtbot.waitUntil(lambda: host.findChild(InstallAddonDialog) is not None, timeout=3000)
+    summary = host.findChild(InstallAddonDialog)
+    assert "beta" in summary.warnings[0]
+    summary.cancel_button.click()
+    assert dialog.rows[0].install_button.isEnabled() and sm.list_addons(server) == []
+
+
+def test_search_while_running_cannot_install(qtbot, api, host, bridge, make_server, events, prefs):
+    server = make_server()
+    api.add("a", "1", loaders=("paper",))
+    server._state = ServerState.RUNNING  # pylint: disable=protected-access
+    dialog = open_search(qtbot, host, server, events, 1)
+    assert not dialog.any_version.isHidden()
+    assert dialog.reason_label.text() == "Stop the server to change its plugins"
+    assert not dialog.rows[0].install_button.isEnabled()
+    server._state = ServerState.STOPPED  # pylint: disable=protected-access
+    events.state_changed.emit(server.id, "running", "stopped")
+    assert dialog.rows[0].install_button.isEnabled() and dialog.reason_label.isHidden()
+
+
+def test_search_pages_errors_and_old_answers(qtbot, api, host, bridge, tmp_path, events, prefs):
+    server = make_typed(tmp_path, FabricServer, ServerType.FABRIC)
+    for index in range(25):
+        api.add(f"mod{index:02}", "1")
+    dialog = open_search(qtbot, host, server, events, 20)
+    dialog.more_button.click()
+    qtbot.waitUntil(lambda: len(dialog.rows) == 25, timeout=3000)
+    assert dialog.more_button.isHidden()
+
+    dialog.search_edit.setText("mod0")  # searched after a pause
+    qtbot.waitUntil(lambda: len(dialog.rows) == 10, timeout=3000)
+    dialog.search_edit.setText("mod1")
+    dialog.search()
+    dialog.search_edit.setText("mod24")
+    dialog.search()
+    qtbot.waitUntil(lambda: len(dialog.rows) == 1, timeout=3000)
+    qtbot.wait(50)
+    assert [r.project.id for r in dialog.rows] == ["mod24"]
+
+    api.status = 429
+    dialog.search()
+    qtbot.waitUntil(lambda: dialog.retry_button.isVisibleTo(dialog), timeout=3000)
+    assert "Too many requests" in dialog.status_label.text()
+    api.status = None
+    dialog.retry_button.click()
+    qtbot.waitUntil(lambda: dialog.stack.currentWidget() is dialog.scroll, timeout=3000)
+
+
+def test_check_and_update_all(qtbot, api, bridge, tmp_path, live_events, prefs, no_telemetry):
+    server = make_typed(tmp_path, FabricServer, ServerType.FABRIC)
+    folder = sm.addons_folder(server)
+    for name in ("a", "b"):
+        (folder / f"{name}-1.jar").write_bytes(api.add(name, "1"))
+        api.add(name, "2", day=1)
+    make_jar(folder, "mine.jar")
+    page = open_page(qtbot, ServerAddonsPage(server, live_events))
+    page.check_button.click()
+    qtbot.waitUntil(lambda: page.updates_bar.isVisible(), timeout=3000)
+    assert page.updates_label.text() == "2 updates available"
+    rows = page.table.rows
+    assert rows[0].update_button.isVisible() and rows[0].new_version_label.text() == "→ 2"
+    assert rows[2].update_label.text() == "Not on Modrinth"
+
+    # One file replaced by another: no question, and the other results are kept
+    rows[0].update_button.click()
+    qtbot.waitUntil(lambda: page.updates_label.text() == "1 update available", timeout=3000)
+    qtbot.waitUntil(page.update_all_button.isEnabled, timeout=3000)
+    assert [a.filename for a in page.table.addons] == ["a-2.jar", "b-1.jar", "mine.jar"]
+
+    server._state = ServerState.RUNNING  # pylint: disable=protected-access
+    page.refresh()
+    assert not page.update_all_button.isEnabled() and page.check_button.isEnabled()
+    assert not page.table.rows[1].update_button.isEnabled()
+
+
+def test_update_all_asks_first(qtbot, api, host, bridge, make_server, events, prefs):
+    server = make_server()
+    folder = sm.addons_folder(server)
+    for name in ("a", "b", "c"):
+        (folder / f"{name}.jar").write_bytes(api.add(name, "1", loaders=("spigot",)))
+        api.add(name, "2", day=1, loaders=("spigot",),
+                deps=[("required", "gone", None, None)] if name == "c" else ())
+    finished = []
+    addon_actions.update(host, server, addon_catalog.check_updates(server),
+                         on_done=lambda: finished.append(True))
+    qtbot.waitUntil(lambda: host.findChild(UpdateAddonsDialog) is not None, timeout=3000)
+    dialog = host.findChild(UpdateAddonsDialog)
+    assert dialog.title_label.text() == "Update 2 plugins?"
+    assert dialog.lines == ["A 1 → 2", "B 1 → 2"]
+    assert "c.jar" in dialog.warnings[0] and "backup" in dialog.warnings[-1]
+    dialog.cancel_button.click()
+    assert finished == [True] and len(sm.list_addons(server)) == 3

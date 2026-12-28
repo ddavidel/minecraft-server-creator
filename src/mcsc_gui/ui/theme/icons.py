@@ -58,6 +58,8 @@ ICON_MAP: dict[str, str] = {
     "players": "account-multiple-outline",
     "player": "account-outline",
     "trend": "chart-line",
+    "refresh": "refresh",
+    "sync": "sync",
     "upgrade": "arrow-up-bold-circle-outline",
 }
 
